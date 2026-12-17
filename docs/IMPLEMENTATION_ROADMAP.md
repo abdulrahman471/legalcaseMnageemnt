@@ -1,28 +1,37 @@
-# Implementation Roadmap — LEXFLOW (Phases 0–14)
+# Prioritized Implementation Roadmap — LEXFLOW
 
-| Phase | Name | Key Deliverables & Exit Gate | Status |
-| --- | --- | --- | --- |
-| **Phase 0** | Existing Workspace Audit | Workspace inventory, toolchain verification, Git & remote inspection (`PROJECT_AUDIT.md`) | **Completed (This Audit)** |
-| **Phase 1** | Reference Repository Analysis | Shallow-clone & verify JuridicAI, AnikaLegal Clerk, Court Case Mgmt (`REFERENCE_ANALYSIS.md`, `FEATURE_MATRIX.md`) | **Completed (This Audit)** |
-| **Phase 2** | Requirements & Architecture | Complete architecture, 32-entity schema design, `/api/v1/` spec, env inventory (`docs/*.md`) | **Completed (Pending User Review)** |
-| **Phase 3** | GitHub Structure & Docs | `frontend/`, `backend/`, `docs/`, `infra/`, `scripts/`, `.github/`, `AGENTS.md`, `.env.example`, Git remote `origin` | **Completed (Pending Push)** |
-| **Phase 4** | Frontend & Backend Foundation | `infra/docker-compose.yml` (Postgres + Redis), React+Vite+Tailwind+shadcn/ui, Express+TS+Zod+error middleware, `/api/v1/health` | **Next** |
-| **Phase 5** | Database, Auth & First Vertical Slice | Normalized Prisma schema, migrations, synthetic seed, Auth + Org Isolation + RBAC + **Client Registration**, API + UI tests | Planned |
-| **Phase 6** | Clients, Lawyers & Cases | Full Client CRUD, conflict-of-interest checks, Lawyer profiles/workload, Case CRUD + configurable lifecycle + `CaseParty` | Planned |
-| **Phase 7** | Courts, Hearings & Timelines | Court directory, Hearing CRUD, outcomes, adjournment/next date, conflict detection, calendar views, `CaseEvent` timeline | Planned |
-| **Phase 8** | Documents, Notes & Tasks | Private document vault + versions + authorized download, threaded `CaseNote`s, Tasks + Kanban board | Planned |
-| **Phase 9** | Billing & Payments | Fee structures, INR invoices, line items, expenses, partial payments, refunds, PDF generation | Planned |
-| **Phase 10** | Integrations & Notifications | BullMQ + Redis jobs, in-app notifications, intake & blacklist, optional Email/MS Graph/SharePoint/Slack/Twilio/Webhooks | Planned |
-| **Phase 11** | Analytics, Reporting & Exports | Real DB dashboard KPIs (Recharts), global search, CSV/PDF reports & exports | Planned |
-| **Phase 12** | Security & Audit Hardening | Immutable `AuditLog` UI/API, optional 2FA, rate limits, retention policies, PII review | Planned |
-| **Phase 13** | Testing & Deployment | Full Vitest/Supertest/Playwright suite, Docker production build, GitHub Actions CI/CD, deployment docs | Planned |
-| **Phase 14** | AI-Powered Capabilities | Document summarization, org-scoped RAG search, hearing prep assistant (mandatory human review gate) | Planned |
+## 1. Product Levels & Definition of Done
+
+### LEVEL 1 — Essential Working MVP *(Phases 4–8 Core)*
+- **Scope**: Authentication, organizations, RBAC permissions, clients, lawyers/staff, cases (configurable lifecycle & parties), courts & hearings (conflict detection), private documents (upload/download/audit), tasks/Kanban, real-DB dashboard.
+- **DB**: `organizations`, `organization_members`, `users`, `user_sessions`, `roles`, `permissions`, `role_permissions`, `clients`, `lawyers`, `courts`, `cases`, `case_parties`, `case_lawyers`, `hearings`, `documents`, `document_versions`, `document_access_logs`, `tasks`, `audit_logs`.
+- **DoD**: Backend starts, migrations run, frontend builds & connects to `/api/v1/`, auth/RBAC/tenant isolation/CRUD Vitest + Supertest suites pass.
+
+### LEVEL 2 — Complete Legal Operations *(Phases 7–11 Core)*
+- **Scope**: Client intake + conflict screening, case timelines & threaded notes, statutory deadlines & limitation tracker, fee agreements, INR invoices/expenses/partial payments/PDF, BullMQ notifications/reminders, CSV/PDF reports, Audit Center.
+- **DoD**: Transactional billing & intake conversion verified, async job tests pass, real PostgreSQL analytics verified, role matrix tested.
+
+### LEVEL 3 — Advanced Firm Operations *(Phases 10–13)*
+- **Scope**: Multi-office branches, workflow/approval templates, restricted Client Portal, document versioning & partner approval, global search, legal research library, optional integrations (SMTP, MS Graph, SharePoint, Slack, Twilio, Webhooks), retention policies, Docker/CI/CD deployment.
+- **DoD**: Client portal isolation verified (`403` on internal data), optional integrations fail safely when unconfigured, Playwright E2E + CI pipeline green.
+
+### LEVEL 4 — AI Capabilities *(Phase 14)*
+- **Scope**: Document summarization, OCR text extraction pipeline, org-isolated RAG search, drafting assistance, hearing prep assistant.
+- **DoD**: Strict `organizationId` & permission filtering on embeddings/retrieval; mandatory human-review disclaimer & UI gate.
 
 ---
 
-## Proposed Exact Implementation Sequence (Next Turn After Audit Approval)
+## 2. Execution Phases (0 – 14)
 
-1. **Step 1 (Phase 4)**: Add `infra/docker-compose.yml` (PostgreSQL 17 + Redis 7), scaffold `backend/` (`express`, `typescript`, `prisma`, `zod`, `helmet`, `cors`, `vitest`, `supertest`) and `frontend/` (`react`, `vite`, `typescript`, `tailwindcss`, `shadcn/ui`, `react-router-dom`, `@tanstack/react-query`, `react-hook-form`, `zod`). Verify `GET /api/v1/health` and builds.
-2. **Step 2 (Phase 5 — Vertical Slice 1)**: Implement core Prisma models (`Organization`, `OrganizationMember`, `User`, `Role`, `Permission`, `RolePermission`, `Client`, `AuditLog`), run initial migration + synthetic seed.
-3. **Step 3 (Phase 5 — Vertical Slice 1 API & UI)**: Implement `auth`, `organizations`, `roles`, and `clients` backend modules + frontend Login/Register, Org Switcher, and Client Registration/List pages.
-4. **Step 4 (Verification)**: Run typecheck, lint, Vitest + Supertest integration tests (auth, RBAC, tenant isolation, client CRUD), and frontend build; update `TEST_REPORT.md` with actual outputs.
+- **Phases 0–3** *(Completed in Audit)*: Workspace audit, 3-repo forensic analysis, traceability matrix, gap analysis, 18-doc blueprint, `infra/docker-compose.yml` proposal, monorepo skeleton.
+- **Phase 4**: Frontend & Backend Foundation (`pnpm` workspaces, React/Vite/Tailwind/shadcn, Express/TS/Zod/Prisma, Docker PG+Redis, `/api/v1/health`).
+- **Phase 5 (Vertical Slice 1)**: Database + Auth + Organization Isolation + RBAC + **Client Registration** + Tests.
+- **Phase 6**: Clients (CRM + Conflict Check), Lawyers/Staff, Cases (Lifecycle + Parties).
+- **Phase 7**: Courts, Hearings (Outcomes + Conflict Detection), Deadlines & Case Timelines.
+- **Phase 8**: Private Document Vault (Versions + Approvals), Notes & Tasks (Kanban).
+- **Phase 9**: Fee Agreements, INR Invoices, Expenses, Payments & PDF Invoices.
+- **Phase 10**: BullMQ Notifications, Client Intake & Blacklist, Optional External Integrations & Webhooks.
+- **Phase 11**: Executive/Lawyer/Client Dashboards, Global Search, CSV/PDF Reporting & Exports.
+- **Phase 12**: Security & Audit Hardening (2FA, PII Reveal, Audit UI, Retention, Rate Limits).
+- **Phase 13**: Full QA (Playwright E2E, Security Tests), Docker Production Build & GitHub Actions CI/CD.
+- **Phase 14**: AI-Powered Legal Assistance (OCR, Summarization, Org-Scoped RAG, Hearing Prep).

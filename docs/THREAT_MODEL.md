@@ -1,0 +1,17 @@
+# Threat Model — LEXFLOW
+
+| # | Threat | Attack Vector / Risk | Mitigation | Verification Test |
+| --- | --- | --- | --- | --- |
+| 1 | **Cross-Tenant Data Leakage** | User in Org A supplies Org B's UUID on `/cases/:id`, `/clients/:id`, `/documents/:id` | Mandatory `organizationId` filter from `req.auth` in every repository query; return `404` | Supertest cross-tenant read/update/delete tests return `404` |
+| 2 | **Broken Access Control (IDOR)** | `CLIENT_PORTAL` or `PARALEGAL` accesses internal notes, audit logs, or unlinked cases | `requirePermission(...)` middleware + service-level resource scoping (`isClientVisible` / assignment) | RBAC matrix test across all 8 roles |
+| 3 | **Privilege Escalation** | User sends `roleId`, `organizationId`, or `isAdmin` in profile/signup body | Zod strict schema stripping; separate `roles` endpoint gated by `roles:manage` | Negative payload injection tests verify `400`/`403` and ignored fields |
+| 4 | **Insecure Document Access** | Direct file URL guessing or path traversal (`../../`) | UUID storage keys outside web root; `GET /documents/:id/download` checks org + role + client visibility | Test unauthenticated, cross-tenant, and non-client-visible download -> `401`/`403`/`404` |
+| 5 | **Credential Exposure** | Secrets committed in `.env`, logged on crash, or returned in `/users` | `.gitignore` blocks `.env*`; Pino redaction for `password`, `token`, `secret`; DTO projections | Secret-scan check + error response snapshot tests |
+| 6 | **Session Theft / Replay** | Stolen refresh token reused after rotation or logout | Store hashed refresh token in `user_sessions`; detect reuse -> revoke session family; `HttpOnly` cookie option | Refresh token reuse test revokes session & returns `401` |
+| 7 | **Injection Attacks (SQLi / XSS)** | Malicious SQL in search/sort or `<script>` in case notes | Prisma parameterized queries + allowlisted `sortBy` columns; React JSX escaping + output sanitization on rich text/HTML | Fuzz inputs in search/sort & note endpoints |
+| 8 | **Malicious File Uploads** | Uploading `.exe`, `.html`, `.svg` XSS, or oversized files | Extension + MIME allowlist (`pdf`, `docx`, `png`, `jpg`, `txt`), size cap, `Content-Disposition: attachment`, malware hook | Upload `.exe`/oversized file tests -> `415`/`413` |
+| 9 | **Webhook Spoofing** | Forged inbound webhook calling `/webhooks/:provider` | Per-provider HMAC signature check + timestamp window + `idempotencyKey` uniqueness | Forged signature test -> `401`; replay -> idempotent `200` no-op |
+| 10 | **Unauthorized Bulk Exports** | Low-privilege role exports firm-wide client/billing CSV | `exports:run` permission + org-scoped BullMQ export job + `AuditLog` entry | Unauthorized role export test -> `403` |
+| 11 | **Audit-Log Tampering** | Compromised admin attempts to alter or delete `audit_logs` | No `PATCH`/`DELETE` routes exist; DB role permissions restrict `audit_logs` to `INSERT`/`SELECT` | Verify 404/405 on mutate attempts; DB constraint test |
+| 12 | **Data Loss** | Accidental `DELETE` of active case/client or DB failure | Soft deletes (`deletedAt`) on legal records + automated `pg_dump` backup scripts + volume persistence | Soft-delete & restore integration tests |
+| 13 | **Backup Compromise** | Unencrypted database/object backups leaked | Encrypt backups at rest (`age`/`gpg` or KMS-managed cloud encryption) and restrict bucket IAM | Backup runbook audit in Phase 13 |

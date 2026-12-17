@@ -1,0 +1,71 @@
+# Proposed Local Development Infrastructure for LEXFLOW
+# Do NOT start services until port conflicts (5432, 6379, 9000, 1025) are checked.
+# Core features require PostgreSQL; Redis, MinIO, and Mailpit are optional for extended features.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: lexflow-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-lexflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lexflow_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-lexflow_db}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - lexflow_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-lexflow} -d ${POSTGRES_DB:-lexflow_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: lexflow-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - lexflow_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: lexflow-mailpit
+    profiles: ["optional-tools"]
+    restart: unless-stopped
+    ports:
+      - "${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+
+  minio:
+    image: minio/minio:latest
+    container_name: lexflow-minio
+    profiles: ["optional-tools"]
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${OBJECT_STORAGE_ACCESS_KEY:-lexflowminio}
+      MINIO_ROOT_PASSWORD: ${OBJECT_STORAGE_SECRET_KEY:-lexflowminio123}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - lexflow_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  lexflow_pg_data:
+  lexflow_redis_data:
+  lexflow_minio_data:

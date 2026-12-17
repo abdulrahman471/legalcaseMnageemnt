@@ -61,19 +61,30 @@ lexflow-legal-case-management/
 
 ## Documentation Index
 
+### Audit & Reference Discovery
 - [Project Audit](docs/PROJECT_AUDIT.md) — Current workspace, Git, toolchain, and gap audit.
-- [Reference Analysis](docs/REFERENCE_ANALYSIS.md) — Verified comparison of JuridicAI, AnikaLegal Clerk, and Court Case Management.
-- [Feature Matrix](docs/FEATURE_MATRIX.md) — Status classification and provenance for all modules (A–P + AI).
-- [Project Overview](docs/PROJECT_OVERVIEW.md) — Vision, inspirations, domain scope, and module connectivity.
-- [Requirements](docs/REQUIREMENTS.md) — Functional and non-functional requirements.
-- [Architecture](docs/ARCHITECTURE.md) — System boundaries, backend 6-file module pattern, frontend feature layout, and multi-tenancy.
-- [Database Schema](docs/DATABASE_SCHEMA.md) — Normalized 32-entity design and ER diagram.
-- [API Documentation](docs/API_DOCUMENTATION.md) — `/api/v1/` REST conventions, error envelope, and endpoint inventory.
-- [Environment Setup](docs/ENVIRONMENT_SETUP.md) — Full environment variable inventory and local prerequisites.
-- [Security](docs/SECURITY.md) — Authentication, RBAC, tenant isolation, document protection, and synthetic-data policy.
-- [User Roles](docs/USER_ROLES.md) — Firm roles, permissions matrix, and future external/court role extensibility.
-- [Implementation Roadmap](docs/IMPLEMENTATION_ROADMAP.md) — Phased execution plan (Phases 0–14) and vertical-slice sequence.
-- [Test Report](docs/TEST_REPORT.md) — Verified command and test execution baseline.
+- [Reference Analysis](docs/REFERENCE_ANALYSIS.md) — Forensic comparison of JuridicAI, AnikaLegal Clerk, and Court Case Management.
+- [Reference Feature Inventory](docs/REFERENCE_FEATURE_INVENTORY.md) — Source-verified feature catalog across all 3 repos.
+- [Feature Traceability Matrix](docs/FEATURE_TRACEABILITY_MATRIX.md) — `REF-001`..`REF-037` provenance & destination mapping.
+- [Feature Gap Analysis](docs/FEATURE_GAP_ANALYSIS.md) — Real-world law firm gaps (conflict checks, billing, deadlines, client portal, approvals).
+
+### Product, Architecture & Data
+- [Project Overview](docs/PROJECT_OVERVIEW.md) — Vision, end-to-end flow, and Levels 1–4.
+- [Product Requirements](docs/PRODUCT_REQUIREMENTS.md) — Comprehensive requirements across 16 functional domains.
+- [User Roles](docs/USER_ROLES.md) — 8 roles & granular RBAC permission matrix.
+- [Product Sitemap](docs/PRODUCT_SITEMAP.md) — Complete frontend UX sitemap, states, and role gating.
+- [Architecture](docs/ARCHITECTURE.md) — Modular monolith monorepo, 6-file backend pattern, and async/integration boundaries.
+- [Database Schema](docs/DATABASE_SCHEMA.md) — Normalized 42-entity PostgreSQL design, ER diagram, and Prisma excerpt.
+- [API Blueprint](docs/API_BLUEPRINT.md) — `/api/v1/` endpoint inventory, permissions, validation, and dependency map.
+
+### Security, Environment & Delivery
+- [API Credential Register](docs/API_CREDENTIAL_REGISTER.md) — External integration credentials, limits, and local independence.
+- [Environment Setup](docs/ENVIRONMENT_SETUP.md) — Local toolchain, `.env.example` inventory, and Docker setup.
+- [Security Architecture](docs/SECURITY_ARCHITECTURE.md) — Defense-in-depth, tenant isolation, and upload/audit security.
+- [Threat Model](docs/THREAT_MODEL.md) — 13 threat vectors, mitigations, and verification tests.
+- [Data Privacy](docs/DATA_PRIVACY.md) — Synthetic-data mandate, PII reveal, consent, and DPDP readiness.
+- [Test Strategy](docs/TEST_STRATEGY.md) & [Test Report](docs/TEST_REPORT.md) — 12-layer QA plan and current baseline.
+- [Implementation Roadmap](docs/IMPLEMENTATION_ROADMAP.md) — Levels 1–4 and Phases 0–14 execution plan.
 
 ---
 

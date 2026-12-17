@@ -30,7 +30,7 @@
 10. **Write reusable components.** Keep shared UI primitives in `frontend/src/components/` and shared backend utilities in `backend/src/shared/`.
 11. **Handle errors consistently.** Use centralized error classes and Express error-handling middleware returning a uniform JSON error envelope.
 12. **Do not implement unapproved features.** Stick to the current development phase in `docs/IMPLEMENTATION_ROADMAP.md` and ask before adding unscheduled dependencies or modules.
-13. **Update documentation when architecture changes.** Keep `docs/` (`DATABASE_SCHEMA.md`, `API_DOCUMENTATION.md`, `ARCHITECTURE.md`, `USER_ROLES.md`, `FEATURE_MATRIX.md`, `IMPLEMENTATION_ROADMAP.md`) in sync with code changes.
+13. **Update documentation when architecture changes.** Keep `docs/` (`DATABASE_SCHEMA.md`, `API_BLUEPRINT.md`, `ARCHITECTURE.md`, `USER_ROLES.md`, `FEATURE_TRACEABILITY_MATRIX.md`, `IMPLEMENTATION_ROADMAP.md`) in sync with code changes.
 14. **Test changes before marking a feature complete.** Verify API endpoints, validation, tenant isolation, and UI flows before merging a feature branch into `develop`.
 
 ---
@@ -38,8 +38,8 @@
 ## Module Development Cycle
 
 For every module, follow this sequence:
-1. Understand the requirement (`docs/REQUIREMENTS.md` & `docs/USER_ROLES.md`).
-2. Plan the module and identify database changes (`docs/DATABASE_SCHEMA.md`).
+1. Understand the requirement (`docs/PRODUCT_REQUIREMENTS.md`, `docs/PRODUCT_SITEMAP.md` & `docs/USER_ROLES.md`).
+2. Plan the module and identify database changes (`docs/DATABASE_SCHEMA.md` & `docs/API_BLUEPRINT.md`).
 3. Update Prisma schema and create a migration (from Phase 3 onward).
 4. Implement backend (`types` -> `validation` -> `repository` -> `service` -> `controller` -> `routes`) and register routes.
 5. Implement frontend (`types` -> API hooks -> UI components -> routes).

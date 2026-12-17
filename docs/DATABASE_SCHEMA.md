@@ -1,63 +1,67 @@
 # Database Schema Design — LEXFLOW
 
-> **Status**: Phase 2/5 Relational Schema Design (Normalized PostgreSQL + Prisma ORM). Exact Prisma schema (`backend/prisma/schema.prisma`) and initial migrations will be generated in **Phase 5**.
+> **Status**: Normalized Relational Architecture Blueprint (PostgreSQL 17 + Prisma ORM). No production migrations are generated during this audit phase.
 
 ---
 
-## 1. Design Principles
+## 1. Multi-Tenant & Integrity Rules
 
-1. **Normalized Relational Schema**: Foreign keys, composite indexes, unique constraints, and `createdAt`/`updatedAt` timestamps on all core tables.
-2. **Organization Ownership**: Every tenant-owned record includes `organizationId` (with compound indexes like `(organizationId, status)` and `(organizationId, createdAt)`).
-3. **Transactions**: Multi-record operations (firm registration + owner membership + default roles; intake conversion -> client + case + event; payment recording -> invoice balance recalculation; hearing outcome -> next hearing date + case event) execute inside `prisma.$transaction(...)`.
-4. **Immutable Audit Trail**: `audit_logs` has no update/delete APIs.
+1. **Primary Keys**: UUID (`@id @default(uuid())`) across all entities to prevent sequential ID enumeration across tenants.
+2. **Organization Ownership**: Every tenant-owned table has `organizationId` (FK -> `organizations.id`) and leading composite indexes `(organizationId, ...)` for fast tenant-scoped queries.
+3. **Soft Deletion**: Legal entities (`organizations`, `clients`, `cases`, `documents`, `invoices`) include `deletedAt DateTime?` so litigation history and audit references remain intact.
+4. **Transactions**: Multi-table workflows (`registerFirm`, `convertIntakeToCase`, `recordHearingOutcome`, `recordPayment`, `approveDocumentVersion`) execute inside `prisma.$transaction`.
 
 ---
 
-## 2. Evaluated Entity Inventory (32 Entities)
+## 2. Complete Entity Specification (42 Entities)
 
-### Identity, Tenancy & RBAC
-- `organizations` — Firm/tenant root, branding, settings, subscription-ready fields.
-- `organization_members` — Links `users` <-> `organizations` with `roleId`, status (`ACTIVE`, `INVITED`, `SUSPENDED`), and branch/office metadata.
-- `users` — Global identity (email, `passwordHash`, 2FA secret/enabled, `emailVerifiedAt`, `lastLoginAt`).
-- `roles` — Organization-scoped or system-template roles (`FIRM_OWNER`, `ADMIN`, `LAWYER`, `STAFF`, `ACCOUNTANT`, `CLIENT_PORTAL`).
-- `permissions` — Granular capability keys (e.g., `cases:read`, `cases:write`, `documents:download`, `audit:read`).
-- `role_permissions` — Join table linking `roles` <-> `permissions`.
+| Entity | PK | Foreign Keys | Key Columns | Unique Constraints & Key Indexes | Org Scope & Soft Delete |
+| --- | --- | --- | --- | --- | --- |
+| `organizations` | `id` | — | `name`, `slug`, `brandingJson`, `jurisdictionDefault`, `subscriptionTier`, `retentionDays`, `isActive` | Unique(`slug`); Index(`isActive`) | Root tenant; `deletedAt` |
+| `organization_branches` | `id` | `organizationId` | `name`, `code`, `city`, `state`, `address`, `isPrimary` | Unique(`organizationId`, `code`) | Org-owned; `deletedAt` |
+| `users` | `id` | — | `email`, `passwordHash`, `fullName`, `phone`, `emailVerifiedAt`, `twoFactorEnabled`, `twoFactorSecretEnc`, `lastLoginAt`, `isSuspended` | Unique(`email`) | Global identity; `deletedAt` |
+| `user_sessions` | `id` | `userId`, `organizationId?` | `refreshTokenHash`, `ipAddress`, `userAgent`, `expiresAt`, `revokedAt` | Unique(`refreshTokenHash`); Index(`userId`, `revokedAt`) | Auth session; hard expire/revoke |
+| `login_history` | `id` | `userId`, `organizationId?` | `status` (`SUCCESS`/`FAILED`), `ipAddress`, `userAgent`, `failureReason`, `createdAt` | Index(`userId`, `createdAt`) | Append-only |
+| `roles` | `id` | `organizationId` | `key`, `name`, `description`, `isSystem` | Unique(`organizationId`, `key`) | Org-owned |
+| `permissions` | `id` | — | `key` (e.g. `cases:write`), `module`, `description` | Unique(`key`) | Global catalog |
+| `role_permissions` | `id` | `roleId`, `permissionId` | `createdAt` | Unique(`roleId`, `permissionId`) | Join table |
+| `organization_members` | `id` | `organizationId`, `userId`, `roleId`, `branchId?` | `status` (`INVITED`/`ACTIVE`/`SUSPENDED`), `inviteTokenHash`, `inviteExpiresAt`, `joinedAt` | Unique(`organizationId`, `userId`); Index(`organizationId`, `status`) | Org-owned |
+| `lawyers` | `id` | `organizationId`, `userId` | `barEnrollmentNo`, `barCouncilState`, `qualifications`, `practiceAreas[]`, `availabilityStatus`, `maxActiveCases` | Unique(`organizationId`, `userId`); Unique(`organizationId`, `barEnrollmentNo`) | Org-owned; `deletedAt` |
+| `staff_profiles` | `id` | `organizationId`, `userId` | `designation`, `department`, `reportingToUserId` | Unique(`organizationId`, `userId`) | Org-owned; `deletedAt` |
+| `clients` | `id` | `organizationId`, `portalUserId?` | `clientType` (`INDIVIDUAL`/`CORPORATE`), `name`, `email`, `phone`, `panMasked`, `gstin`, `verificationStatus`, `consentRecordedAt`, `status` | Index(`organizationId`, `name`); Index(`organizationId`, `status`) | Org-owned; `deletedAt` |
+| `client_contacts` | `id` | `organizationId`, `clientId` | `name`, `designation`, `email`, `phone`, `isPrimary` | Index(`organizationId`, `clientId`) | Org-owned |
+| `client_intakes` | `id` | `organizationId`, `assignedToId?`, `convertedClientId?`, `convertedCaseId?` | `source` (`PUBLIC_FORM`/`INTERNAL`/`WEBHOOK`), `applicantName`, `email`, `phone`, `matterSummary`, `opposingPartyName`, `payloadJson`, `status` | Index(`organizationId`, `status`, `createdAt`) | Org-owned |
+| `contact_blacklist` | `id` | `organizationId`, `createdById` | `email`, `phone`, `reason`, `isActive` | Index(`organizationId`, `email`); Index(`organizationId`, `phone`) | Org-owned |
+| `conflict_checks` | `id` | `organizationId`, `intakeId?`, `caseId?`, `checkedById`, `decidedById?` | `queryName`, `matchedEntitiesJson`, `result` (`CLEAR`/`POTENTIAL_CONFLICT`/`CONFIRMED`), `decisionNotes`, `decidedAt` | Index(`organizationId`, `result`) | Org-owned; immutable record |
+| `courts` | `id` | `organizationId?` | `name`, `courtType` (`SUPREME`/`HIGH`/`DISTRICT`/`TRIBUNAL`/`ARBITRATION`), `jurisdiction`, `state`, `isGlobal` | Index(`organizationId`, `courtType`) | Global or Org-owned |
+| `court_locations` | `id` | `courtId` | `benchName`, `city`, `address`, `courtComplex` | Index(`courtId`) | Linked to Court |
+| `judges` | `id` | `organizationId`, `courtId?` | `name`, `designation`, `coramNotes` | Index(`organizationId`, `courtId`) | Org-owned |
+| `cases` | `id` | `organizationId`, `branchId?`, `primaryClientId`, `courtId?`, `courtLocationId?`, `parentCaseId?` | `caseRef`, `courtCaseNumber`, `cnrNumber`, `title`, `description`, `category`, `caseType`, `jurisdiction`, `lifecycleConfigKey`, `stage`, `status`, `priority`, `outcome`, `filingDate`, `nextHearingDate`, `closedAt` | Unique(`organizationId`, `caseRef`); Index(`organizationId`, `status`, `priority`); Index(`organizationId`, `cnrNumber`) | Org-owned; `deletedAt` |
+| `case_parties` | `id` | `organizationId`, `caseId`, `clientId?` | `partyRole` (`PETITIONER`/`RESPONDENT`/`APPELLANT`/`OPPOSING_PARTY`/`OPPOSING_COUNSEL`), `name`, `contactInfo`, `counselName` | Index(`organizationId`, `caseId`); Index(`organizationId`, `name`) | Org-owned |
+| `case_lawyers` | `id` | `organizationId`, `caseId`, `lawyerId` | `assignmentRole` (`LEAD`/`ASSOCIATE`/`ASSISTING`), `assignedAt`, `unassignedAt` | Index(`organizationId`, `caseId`, `lawyerId`) | Org-owned |
+| `case_events` | `id` | `organizationId`, `caseId`, `actorId?` | `eventType`, `title`, `metadataJson`, `occurredAt` | Index(`organizationId`, `caseId`, `occurredAt`) | Org-owned; append-only |
+| `case_notes` | `id` | `organizationId`, `caseId`, `authorId`, `parentNoteId?` | `body`, `isClientVisible`, `mentionsJson` | Index(`organizationId`, `caseId`, `createdAt`) | Org-owned; `deletedAt` |
+| `hearings` | `id` | `organizationId`, `caseId`, `courtId?`, `courtLocationId?`, `judgeId?`, `assignedLawyerId?` | `hearingDate`, `hearingType`, `purpose`, `courtroom`, `causeListItemNo`, `status`, `rescheduledFromId?` | Index(`organizationId`, `hearingDate`); Index(`organizationId`, `assignedLawyerId`, `hearingDate`) | Org-owned; `deletedAt` |
+| `hearing_outcomes` | `id` | `organizationId`, `hearingId`, `recordedById` | `outcomeSummary`, `adjournmentReason`, `orderSummary`, `nextHearingDate`, `appearanceMarked` | Unique(`hearingId`) | Org-owned |
+| `deadlines` | `id` | `organizationId`, `caseId`, `assignedToId` | `title`, `deadlineType` (`FILING`/`LIMITATION`/`APPEAL`/`COMPLIANCE`), `dueDate`, `status`, `verifiedByAdvocate`, `reminderOffsetsJson` | Index(`organizationId`, `dueDate`, `status`) | Org-owned |
+| `documents` | `id` | `organizationId`, `caseId?`, `clientId?`, `hearingId?`, `uploadedById` | `title`, `category`, `approvalStatus` (`DRAFT`/`IN_REVIEW`/`APPROVED`/`REJECTED`), `isClientVisible`, `retentionUntil`, `currentVersion` | Index(`organizationId`, `caseId`, `category`) | Org-owned; `deletedAt` |
+| `document_versions` | `id` | `organizationId`, `documentId`, `uploadedById`, `approvedById?` | `versionNumber`, `storageProvider`, `storageKey`, `originalFilename`, `mimeType`, `sizeBytes`, `sha256Checksum`, `ocrStatus`, `extractedText` | Unique(`documentId`, `versionNumber`) | Org-owned |
+| `document_access_logs` | `id` | `organizationId`, `documentId`, `userId` | `action` (`PREVIEW`/`DOWNLOAD`), `ipAddress`, `createdAt` | Index(`organizationId`, `documentId`, `createdAt`) | Append-only |
+| `workflow_templates` | `id` | `organizationId` | `name`, `caseCategory`, `stepsJson`, `isActive` | Unique(`organizationId`, `name`) | Org-owned |
+| `tasks` | `id` | `organizationId`, `caseId?`, `assigneeId?`, `createdById`, `dependsOnTaskId?`, `workflowTemplateId?` | `title`, `description`, `status` (`TODO`/`IN_PROGRESS`/`IN_REVIEW`/`DONE`), `priority`, `dueDate`, `recurrenceRule`, `boardOrder` | Index(`organizationId`, `status`, `dueDate`); Index(`organizationId`, `assigneeId`) | Org-owned; `deletedAt` |
+| `task_comments` | `id` | `organizationId`, `taskId`, `authorId` | `body` | Index(`organizationId`, `taskId`, `createdAt`) | Org-owned |
+| `fee_agreements` | `id` | `organizationId`, `clientId`, `caseId?` | `billingModel` (`HOURLY`/`FIXED`/`RETAINER`), `retainerAmount`, `hourlyRate`, `currency` (`INR`), `termsSummary`, `isActive` | Index(`organizationId`, `clientId`) | Org-owned |
+| `invoices` | `id` | `organizationId`, `clientId`, `caseId?`, `feeAgreementId?`, `approvedById?` | `invoiceNumber`, `issueDate`, `dueDate`, `subtotal`, `taxConfigJson`, `taxAmount`, `totalAmount`, `paidAmount`, `status` (`DRAFT`/`ISSUED`/`PARTIALLY_PAID`/`PAID`/`OVERDUE`/`VOID`) | Unique(`organizationId`, `invoiceNumber`); Index(`organizationId`, `status`, `dueDate`) | Org-owned; `deletedAt` |
+| `invoice_items` | `id` | `invoiceId`, `expenseId?` | `description`, `itemType` (`FEE`/`EXPENSE`/`TAX`), `quantity`, `unitPrice`, `amount` | Index(`invoiceId`) | Child of Invoice |
+| `payments` | `id` | `organizationId`, `invoiceId`, `recordedById` | `amount`, `method` (`BANK_TRANSFER`/`UPI`/`CHEQUE`/`CASH`/`GATEWAY`), `referenceNo`, `paidAt`, `isRefund`, `notes` | Index(`organizationId`, `invoiceId`) | Org-owned |
+| `expenses` | `id` | `organizationId`, `caseId`, `incurredById` | `category` (`COURT_FEE`/`STAMP_DUTY`/`TRAVEL`/`COPYING`), `description`, `amount`, `incurredAt`, `isBillable`, `isBilled` | Index(`organizationId`, `caseId`) | Org-owned |
+| `notifications` | `id` | `organizationId`, `userId` | `type`, `channel`, `title`, `body`, `payloadJson`, `readAt` | Index(`organizationId`, `userId`, `readAt`) | Org-owned |
+| `notification_preferences` | `id` | `organizationId`, `userId` | `eventType`, `inAppEnabled`, `emailEnabled`, `smsEnabled` | Unique(`organizationId`, `userId`, `eventType`) | Org-owned |
+| `integrations` | `id` | `organizationId` | `provider` (`SMTP`/`MS_GRAPH`/`SHAREPOINT`/`SLACK`/`TWILIO`), `isEnabled`, `configEncrypted`, `lastCheckedAt`, `status` | Unique(`organizationId`, `provider`) | Org-owned |
+| `webhook_events` | `id` | `organizationId?` | `provider`, `direction` (`INBOUND`/`OUTBOUND`), `idempotencyKey`, `signatureValid`, `payloadJson`, `status`, `retryCount`, `errorMessage` | Unique(`provider`, `idempotencyKey`); Index(`organizationId`, `status`) | Org-scoped |
+| `audit_logs` | `id` | `organizationId`, `actorUserId?` | `action`, `resourceType`, `resourceId`, `beforeJson`, `afterJson`, `ipAddress`, `userAgent`, `createdAt` | Index(`organizationId`, `createdAt`); Index(`organizationId`, `resourceType`, `resourceId`) | **Immutable (Append-only)** |
 
-### Clients, Intake & Blacklist
-- `clients` — Individual or corporate clients, type, KYC/ID metadata, verification status, soft delete (`deletedAt`).
-- `client_contacts` — Secondary contacts/authorized representatives for corporate or individual clients.
-- `client_intakes` — Public/internal matter intake submissions, review status, conversion tracking (`convertedClientId`, `convertedCaseId`).
-- `contact_blacklist` — Blocked emails/phones/domains per organization to prevent spam or conflicted intake.
-
-### Lawyers, Courts & Cases
-- `lawyers` — Advocate profile (`userId`, bar enrollment ID, qualifications, practice areas, availability).
-- `courts` — Court directory (name, type: Supreme Court / High Court / District Court / Tribunal, jurisdiction).
-- `court_locations` — Physical court complex/bench locations linked to `courts`.
-- `cases` — Central matter (`caseRef`, `courtCaseNumber`, `cnrNumber`, title, description, category, status, priority, outcome, `filingDate`, `closedAt`, `deletedAt`).
-- `case_parties` — Clients, petitioners, respondents, opposing parties, and opposing counsel linked to `cases` (supports conflict-of-interest checks).
-- `case_lawyers` — Join table linking `cases` <-> `lawyers` with assignment role (`LEAD`, `ASSOCIATE`, `ASSISTING`) and assignment timestamps.
-- `case_events` — Unified chronological case timeline (status changes, hearings, documents, assignments, notes).
-- `case_notes` — Threaded internal or explicitly client-visible notes (`parentNoteId` for threading, `isClientVisible`).
-
-### Hearings, Documents & Tasks
-- `hearings` — Scheduled court hearings (`hearingDate`, `courtId`, `courtroom`, `judgeName`, `purpose`, `hearingType`, `outcome`, `adjournmentReason`, `nextHearingDate`, `assignedLawyerId`).
-- `documents` — Document metadata (`caseId`, `clientId`, `category`, `title`, `isClientVisible`, `retentionUntil`, `deletedAt`).
-- `document_versions` — Versioned file records (`documentId`, `versionNumber`, `storageKey`, `mimeType`, `sizeBytes`, `checksum`, `uploadedById`).
-- `tasks` — Case or personal tasks (`title`, `status`, `priority`, `dueDate`, `assigneeId`, `recurrenceRule`, `boardOrder`).
-- `task_comments` — Threaded comments and updates on tasks.
-
-### Billing & Finance
-- `invoices` — Client/case invoices (`invoiceNumber`, `billingType`: HOURLY/FIXED/RETAINER, `subtotal`, `taxAmount`, `totalAmount`, `paidAmount`, `status`, `dueDate`).
-- `invoice_items` — Line items (description, quantity/hours, unit rate, tax rate, amount).
-- `payments` — Payment records against `invoices` (`amount`, `method`, `referenceNo`, `paidAt`, `isRefund`, `notes`).
-- `expenses` — Billable/non-billable case expenses (court fees, stamp duty, clerkage, travel).
-
-### Notifications, Integrations & Governance
-- `notifications` — In-app/email notification records (`userId`, `type`, `title`, `payload`, `readAt`).
-- `notification_preferences` — Per-user channel/event preferences.
-- `integrations` — Organization-scoped integration configs (SMTP, MS Graph, SharePoint, Slack, Twilio) with encrypted/masked config metadata and connection status.
-- `webhook_events` — Inbound/outbound webhook delivery logs, idempotency keys, signature status, retry count.
-- `audit_logs` — Immutable actor, `organizationId`, action, resource type/id, `beforeJson`, `afterJson`, IP/user-agent, timestamp.
+*(Plus `legal_research_notes` & `legal_templates` in Level 3 for Knowledge Management.)*
 
 ---
 
@@ -65,42 +69,115 @@
 
 ```mermaid
 erDiagram
-    Organization ||--o{ OrganizationMember : "has"
-    User ||--o{ OrganizationMember : "joins"
-    Role ||--o{ OrganizationMember : "assigned"
-    Role ||--o{ RolePermission : "grants"
-    Permission ||--o{ RolePermission : "mapped"
+    organizations ||--o{ organization_branches : "has"
+    organizations ||--o{ organization_members : "employs"
+    users ||--o{ organization_members : "belongs"
+    roles ||--o{ organization_members : "grants"
+    roles ||--o{ role_permissions : "maps"
+    permissions ||--o{ role_permissions : "defines"
 
-    Organization ||--o{ Client : "owns"
-    Client ||--o{ ClientContact : "has"
-    Organization ||--o{ ClientIntake : "receives"
-    Organization ||--o{ ContactBlacklist : "blocks"
+    organizations ||--o{ clients : "manages"
+    clients ||--o{ client_contacts : "contacts"
+    organizations ||--o{ client_intakes : "receives"
+    client_intakes ||--o{ conflict_checks : "screens"
+    organizations ||--o{ contact_blacklist : "blocks"
 
-    User ||--o| Lawyer : "profile"
-    Court ||--o{ CourtLocation : "branches"
+    users ||--o| lawyers : "advocate"
+    users ||--o| staff_profiles : "staff"
+    courts ||--o{ court_locations : "benches"
+    courts ||--o{ judges : "coram"
 
-    Organization ||--o{ Case : "owns"
-    Court ||--o{ Case : "hears"
-    Case ||--o{ CaseParty : "involves"
-    Client ||--o{ CaseParty : "participates"
-    Case ||--o{ CaseLawyer : "assigns"
-    Lawyer ||--o{ CaseLawyer : "handles"
-    Case ||--o{ CaseEvent : "logs"
-    Case ||--o{ CaseNote : "annotates"
-    Case ||--o{ Hearing : "schedules"
-    Case ||--o{ Document : "stores"
-    Document ||--o{ DocumentVersion : "versions"
-    Case ||--o{ Task : "tracks"
-    Task ||--o{ TaskComment : "discusses"
+    organizations ||--o{ cases : "owns"
+    clients ||--o{ cases : "primary_client"
+    courts ||--o{ cases : "forum"
+    cases ||--o{ case_parties : "parties"
+    cases ||--o{ case_lawyers : "team"
+    lawyers ||--o{ case_lawyers : "assigned"
+    cases ||--o{ case_events : "timeline"
+    cases ||--o{ case_notes : "notes"
+    cases ||--o{ hearings : "hearings"
+    hearings ||--o| hearing_outcomes : "outcome"
+    cases ||--o{ deadlines : "deadlines"
+    cases ||--o{ documents : "docs"
+    documents ||--o{ document_versions : "versions"
+    documents ||--o{ document_access_logs : "access"
+    cases ||--o{ tasks : "tasks"
+    tasks ||--o{ task_comments : "comments"
 
-    Case ||--o{ Invoice : "bills"
-    Client ||--o{ Invoice : "billed"
-    Invoice ||--o{ InvoiceItem : "items"
-    Invoice ||--o{ Payment : "payments"
-    Case ||--o{ Expense : "incurs"
+    cases ||--o{ fee_agreements : "agreements"
+    cases ||--o{ expenses : "expenses"
+    cases ||--o{ invoices : "invoices"
+    invoices ||--o{ invoice_items : "lines"
+    invoices ||--o{ payments : "payments"
 
-    Organization ||--o{ Integration : "configures"
-    Organization ||--o{ WebhookEvent : "logs"
-    Organization ||--o{ AuditLog : "audits"
-    User ||--o{ Notification : "receives"
+    organizations ||--o{ integrations : "adapters"
+    organizations ||--o{ webhook_events : "webhooks"
+    organizations ||--o{ audit_logs : "audits"
+    users ||--o{ notifications : "alerts"
+```
+
+---
+
+## 4. Proposed Prisma Schema Design (Vertical Slice 1 Core Excerpt)
+
+```prisma
+// Proposed design for Phase 5 Vertical Slice 1 (not yet migrated)
+model Organization {
+  id                  String   @id @default(uuid())
+  name                String
+  slug                String   @unique
+  jurisdictionDefault String   @default("IN")
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  deletedAt           DateTime?
+
+  members    OrganizationMember[]
+  roles      Role[]
+  clients    Client[]
+  cases      Case[]
+  auditLogs  AuditLog[]
+
+  @@map("organizations")
+}
+
+model User {
+  id               String    @id @default(uuid())
+  email            String    @unique
+  passwordHash     String
+  fullName         String
+  phone            String?
+  emailVerifiedAt  DateTime?
+  twoFactorEnabled Boolean   @default(false)
+  isSuspended      Boolean   @default(false)
+  lastLoginAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  deletedAt        DateTime?
+
+  memberships OrganizationMember[]
+  sessions    UserSession[]
+
+  @@map("users")
+}
+
+model Client {
+  id                 String    @id @default(uuid())
+  organizationId     String
+  clientType         String    @default("INDIVIDUAL")
+  name               String
+  email              String?
+  phone              String?
+  verificationStatus String    @default("PENDING")
+  status             String    @default("ACTIVE")
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  deletedAt          DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, name])
+  @@index([organizationId, status])
+  @@map("clients")
+}
 ```

@@ -19,8 +19,8 @@ The workspace is currently at **Phase 1 (Repository & Architecture Foundation)**
 | --- | --- | --- |
 | `frontend/` | Directory skeleton + placeholder `frontend/src/main.tsx` | No `package.json`, `tsconfig.json`, `vite.config.ts`, Tailwind, or shadcn/ui installed yet. |
 | `backend/` | Directory skeleton + placeholder `app.ts`, `server.ts`, `prisma/schema.prisma` | No `package.json`, `tsconfig.json`, Express app, Zod validators, Prisma models, or migrations yet. |
-| `docs/` | Initial Phase 1 docs present; expanded in this audit | Upgraded to cover Modules A–P, all 30+ entities, `/api/v1/` specs, env inventory, and 14-phase roadmap. |
-| `infra/` | Added in this audit (`.gitkeep`) | Pending Docker Compose (PostgreSQL + Redis) & deployment configs in Phase 4 / Phase 13. |
+| `docs/` | Complete 18-doc V2 architecture, forensic, traceability, security, and test blueprint | Covers Modules A–P + AI, 42 entities, `/api/v1/` blueprint, 13-threat model, env/credential register, and Levels 1–4 roadmap. |
+| `infra/` | Proposed `infra/docker-compose.yml` added | Defines PostgreSQL 17, Redis 7, plus optional Mailpit & MinIO profiles (not started yet). |
 | `scripts/` | Added in this audit (`.gitkeep`) | Pending seed, check, and maintenance scripts. |
 | `.github/workflows/` | `.gitkeep` only | Pending CI/CD workflows (lint, typecheck, test, build). |
 | `.env.example` | Present | Expanded to document core + optional integration variables (no `.env` file exists; no secrets exposed). |

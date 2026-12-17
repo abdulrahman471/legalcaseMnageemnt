@@ -1,64 +1,69 @@
-# Reference Repository Analysis — LEXFLOW
+# Repository Forensic Analysis — LEXFLOW
 
-**Inspection Method**: All three repositories were shallow-cloned (`git clone --depth 1`) into a temporary scratch workspace outside the LEXFLOW repository and inspected directly on disk.
+**Audit Date**: 2026-12-17  
+**Inspection Method**: All three repositories were cloned (`git clone --depth 1`) into a separate temporary scratch directory outside the LEXFLOW codebase and inspected recursively across models, routes, controllers, services, migrations, tests, Docker, CI/CD, and frontend components.
 
 ---
 
-## 1. Repository Comparison Summary
+## 1. Repository Verification Metadata
 
-| Dimension | JuridicAI | AnikaLegal Clerk | Court Case Management |
+| Attribute | Repository 1: JuridicAI | Repository 2: AnikaLegal Clerk | Repository 3: Court Case Management |
 | --- | --- | --- | --- |
-| **Repository** | `gabrielmaialva33/juridicai` | `AnikaLegal/clerk` | `Sanjays2402/Court-Case-Management` |
-| **License (Verified)** | `LICENSE` file = **MIT** (`package.json` = `MIT`; README badge says `UNLICENSED` — verify author intent before copying code) | **No `LICENSE` file** in repo root (**Reference-only**, do not copy code) | `LICENSE` file = **MIT** |
-| **Backend Stack** | AdonisJS 7.3 + TypeScript + Lucid ORM + Bouncer + VineJS | Django 5.2 + DRF + Wagtail 7.4 (Python 3.12) | PHP 7.4+ (PDO, native sessions) |
-| **Frontend Stack** | React 19 + Inertia + Radix UI + TanStack Query/Table + Tailwind v4 + dnd-kit | React 18 + Mantine 8 + Redux Toolkit (OpenAPI codegen) + Vite 7 | Bootstrap 5.3 + vanilla JS |
-| **Database** | PostgreSQL / TimescaleDB (`56` migration files `0000`–`9999`) | PostgreSQL (`psycopg2-binary`, Django migrations) | MySQL 5.7+ / MariaDB (`5` tables in `schema.sql`) |
-| **Background Jobs** | Redis + BullMQ (`bin/worker.ts`, `radar_job_runs`, `worker_heartbeats`) | `django-q2` | None |
-| **Multi-Tenancy** | **Yes** (`tenants`, `tenant_memberships`, tenant-scoped queries) | **No** (single legal centre; `tenancy.py` models residential rental properties, not SaaS tenants) | **No** (single user scoping `WHERE user_id = ?`) |
-| **RBAC** | `roles`, `permissions`, `role_permissions`, `user_roles` + Bouncer | Django groups/permissions + object-level `check_permission()` | Enum role (`client`, `advocate`, `admin`) |
-| **PII & Audit** | Dedicated `pii` PostgreSQL schema + RLS + `pii_reveal_function` + `pii_access_logs` + `audit_logs` + `security_audit_logs` | `django-auditlog` + `audit_event.py` + `django-fernet-encrypted-fields` | None (basic `password_hash`, CSRF, PDO prepared statements) |
+| **Original URL** | `https://github.com/gabrielmaialva33/juridicai.git` | `https://github.com/AnikaLegal/clerk.git` | `https://github.com/Sanjays2402/Court-Case-Management.git` |
+| **Clone Status** | Success (`exit 0`) | Success (`exit 0`) | Success (`exit 0`) |
+| **Default / Checked-Out Branch** | `main` (`refs/remotes/origin/main`) | `develop` (`refs/remotes/origin/develop`) | `master` (`refs/remotes/origin/master`) |
+| **Latest Commit Hash** | `7cf7a8a2e5e4cb7b053fb00978cfe7691c5d2b46` (2026-07-02) | `c16cdbb5acc1783cc0f02b6fd9e84c04169aa827` (2026-12-16) | `0580405c89816cf1988a9e76ff72e96421412bd2` (2026-10-23) |
+| **License (Verified)** | Root `LICENSE` = **MIT**; `package.json` = `MIT`; README badge = `UNLICENSED` (ambiguity noted) | **No `LICENSE` file in root** -> **Reference-only** (do not copy code) | Root `LICENSE` = **MIT** |
+| **Backend Framework** | AdonisJS 7.3 (`@adonisjs/core`, Lucid ORM, Bouncer, VineJS, Argon2) | Django 5.2 + DRF + Wagtail 7.4 (Python `>=3.12,<3.13`) | PHP 7.4+ (PDO + native PHP sessions) |
+| **Frontend Framework** | React 19 + Inertia (`@inertiajs/react`) + Radix UI + Tailwind v4 + TanStack Query/Table + `@dnd-kit` | React 18 + Mantine 8 + Redux Toolkit (OpenAPI codegen) + Vite 7 + legacy Django/HTMX templates | Bootstrap 5.3 + Bootstrap Icons + vanilla JS (`PHP/assets/js/app.js`) |
+| **Database & Migrations** | PostgreSQL / TimescaleDB (`56` migration files `0000`–`9999`) | PostgreSQL (`psycopg2-binary`, per-app Django migrations) | MySQL 5.7+ / MariaDB (`schema.sql` with `5` tables, no migration runner) |
+| **Background Workers** | Redis + BullMQ (`bin/worker.ts`, `start/jobs.ts`, `adonisjs-scheduler`) | `django-q2` (`app/scripts/worker`) | None |
+| **Automated Tests** | `76` spec files (`@japa/runner` unit + functional + browser) | `84` test files (`pytest-django` + `vitest` + `django-contract-tester`) | `0` automated tests |
+| **Docker & CI/CD** | `Dockerfile`, `docker-compose.yml`, `docker-compose.beta.yml`; **no `.github/workflows/`** | `docker/` (ci, local, prod, staging compose + Dockerfiles), OpenTofu (`infra/tofu/`), **4 GitHub workflows** (`test.yml`, `staging.yml`, `deploy.yml`, `backup.yml`) | **None** |
 
 ---
 
-## 2. Verified Features & Gaps by Repository
+## 2. Deep Source-Code Findings (Beyond READMEs)
 
-### A. JuridicAI (`gabrielmaialva33/juridicai`)
-- **Verified Implemented**:
-  - Multi-tenant data model (`tenants`, `tenant_memberships`) and normalized RBAC (`roles`, `permissions`, `role_permissions`, `user_roles`).
-  - PII protection schema (`pii.*`), row-level security rules (`0065_create_pii_rls_and_audit_rules.ts`), controlled reveal logging (`pii_access_logs`).
-  - Dual audit logging (`audit_logs`, `security_audit_logs`) and retention policies (`retention_tables`).
-  - BullMQ + Redis worker infrastructure (`worker_heartbeats`, `radar_job_runs`), export jobs (`export_jobs`), client error capture (`client_errors`).
-  - Source provenance (`source_datasets`, `source_records`, `asset_field_evidences`), Kanban (`@dnd-kit`), and operational desk UI.
-- **Domain Mismatch**: Built specifically for Brazilian *precatórios* (SIOP, CNJ DataJud, DJEN, BCB market rates), not general Indian law firm practice management.
+### Repository 1 — JuridicAI (`gabrielmaialva33/juridicai`)
+- **Backend Modules (`app/modules/`)**: `admin`, `auth`, `client_errors`, `dashboard`, `debtors`, `exports`, `healthcheck`, `integrations`, `legal_publications`, `maintenance`, `market`, `operations`, `permission`, `pii`, `precatorios`, `reference`, `siop`, `tenant`.
+- **Hidden / Undocumented Capabilities Found in Source**:
+  - `app/shared/helpers/with_tenant_rls.ts` & `database/migrations/0065_create_pii_rls_and_audit_rules.ts`: PostgreSQL Row-Level Security (`RLS`) + dedicated `pii` schema + `pii_reveal_function` + `inertia/components/pii/reveal-dialog.tsx`.
+  - `app/modules/client_errors/`: Frontend error telemetry ingestion into DB.
+  - `app/modules/admin/` & `app/modules/maintenance/`: Worker heartbeats (`worker_heartbeats`), job run tracking (`radar_job_runs`), retry/recovery handlers, beta readiness drills.
+  - `app/shared/services/feature_flag_service.ts` & `permission_cache_service.ts`: Feature flags and Redis-backed permission caching.
+  - `database/migrations/0082_create_retention_tables.ts` & `0087_bootstrap_retention_policies_table.ts`: Data retention policy tracking.
+  - `app/modules/exports/`: Async BullMQ export jobs (`export_jobs`) with ExcelJS.
+- **Architectural Limitation for LEXFLOW**: Domain logic is heavily coupled to Brazilian *precatório* trading (SIOP, CNJ DataJud, DJEN, BCB market rates), and uses AdonisJS + Inertia rather than decoupled REST API + React SPA.
 
-### B. AnikaLegal Clerk (`AnikaLegal/clerk`)
-- **Verified Implemented**:
-  - Modular Django apps: `accounts`, `blacklist`, `caller`, `case`, `core`, `emails`, `google`, `intake`, `microsoft`, `notify`, `office`, `slack`, `web`, `webhooks`.
-  - Core models verified in `app/core/models/`: `client.py`, `person.py`, `issue.py` (cases with topic/stage/outcome), `issue_date.py` (critical dates), `issue_event.py`, `issue_note.py`, `service.py`, `submission.py`, `upload.py`, `document_template.py`, `audit_event.py`.
-  - External integrations: SendGrid/emails (`emails`), Microsoft Graph + SharePoint (`microsoft`), Twilio (`caller`), Slack (`slack`), Webflow/Jotform webhooks (`webhooks`), office closure workflows (`office/closure`).
-  - OpenAPI schema (`openapi/openapi.yaml`) and automated TypeScript client codegen for React frontend.
-- **Licensing Constraint**: No license file in root; treat strictly as **architectural & workflow reference only**.
+### Repository 2 — AnikaLegal Clerk (`AnikaLegal/clerk`)
+- **Backend Modules (`app/`)**: `accounts`, `admin`, `blacklist`, `caller`, `case`, `clerk`, `core`, `emails`, `google`, `intake`, `microsoft`, `notify`, `office`, `scripts`, `slack`, `utils`, `web`, `webhooks`.
+- **Hidden / Undocumented Capabilities Found in Source**:
+  - `app/core/models/issue_date.py` & `frontend/src/features/date/`: Critical dates & hearing dates (`FILING_DEADLINE`, `HEARING_LISTED`, `LIMITATION`, `IN_PERSON`/`VIRTUAL`, `hearing_location`, `is_reviewed`).
+  - `frontend/src/features/capacity/`: Team/section capacity calculations (`section-capacity.ts`).
+  - `frontend/src/features/invite/` & `app/accounts/`: User invitation flow and Microsoft OAuth (`social_auth.py`).
+  - `app/core/models/document_template.py` & `app/google/`: Document templates + Google Drive/Docs service account integration (`GOOGLE_SERVICE_ACCOUNT_EMAIL`).
+  - `app/notify/`: Notification templates & service (undocumented in README).
+  - `app/office/closure/` & `app/office/models/office_closure.py`: Automated office closure notices across email/call/web.
+  - `env/*.env`: OpenSSL-encrypted environment files committed safely; `openapi/openapi.yaml` -> `@rtk-query/codegen-openapi` typed frontend hooks.
+- **Architectural Limitation for LEXFLOW**: Single-organization legal aid charity system (`tenancy.py` models residential rental leases, **not** multi-tenant SaaS); Django/Wagtail/HTMX + React hybrid stack; **no root `LICENSE` file**.
 
-### C. Court Case Management (`Sanjays2402/Court-Case-Management`)
-- **Verified Implemented**:
-  - 5-table MySQL schema (`users`, `cases`, `hearings`, `case_notes`, `contact_messages`).
-  - Auth (`login.php`, `signup.php`, `logout.php`) using `password_hash`/`password_verify`, CSRF tokens, `HttpOnly`+`SameSite=Lax` cookies, PDO prepared statements.
-  - Case CRUD (`addcase.php`, `cases.php`, `case_view.php`, `case_edit.php`, `case_delete.php`) with status workflow (`open`, `in_progress`, `adjourned`, `closed`, `dismissed`, `won`, `lost`) and priority (`low`, `medium`, `high`, `urgent`).
-  - Search, status filter, multi-column sort, pagination, 14-day hearing reminders on `dashboard.php`, JSON stats endpoint (`PHP/api/stats.php`), `contact.php`, and dark mode (`assets/js/app.js`).
-- **Verified Incomplete / Discrepancies**:
-  - README mentions `.env.example`, which is **absent** from the repo root.
-  - README explicitly lists as **unimplemented Roadmap items**: email password reset, document upload, admin user/contact panel, calendar view, CSV exports, email hearing reminders, and 2FA.
+### Repository 3 — Court Case Management (`Sanjays2402/Court-Case-Management`)
+- **Source Files (`PHP/`)**: `addcase.php`, `cases.php`, `case_view.php`, `case_edit.php`, `case_delete.php`, `dashboard.php`, `contact.php`, `login.php`, `signup.php`, `logout.php`, `forgotpass.php`, `clientlogin.php`, `clientcase.php`, `api/stats.php`, `config/{auth,db,env}.php`, `includes/`.
+- **Verified Discrepancies & Incomplete Workflows Found in Source**:
+  - **Unused `hearings` Table**: `schema.sql` lines 57–67 define a `hearings` table (`hearing_on`, `outcome`, `notes`), **but zero PHP files query or insert into `hearings`**—the UI only uses `cases.next_hearing`.
+  - **Placeholder `forgotpass.php`**: Lines 12–16 display static text stating email password reset is not wired up.
+  - **Legacy Redirect Shims**: `PHP/clientlogin.php` and `PHP/clientcase.php` merely redirect to `login.php`/`cases.php`—no client portal exists.
+  - **Missing `.env.example`**: Referenced in `README.md` line 78 and `PHP/config/env.php`, but absent from repository root.
+  - **Unimplemented Roadmap Items**: Document uploads, admin user management, calendar view, CSV exports, email hearing reminders, and 2FA are explicitly `[ ]` unchecked in `README.md`.
+  - **Security Limitation**: Single-user scoping (`WHERE user_id = ?`) with no organization isolation, no RBAC permission checks in `case_view.php` beyond `user_id`, and no audit log.
 
 ---
 
-## 3. Feature Attribution Mapping for LEXFLOW
+## 3. Coverage Summary
 
-| LEXFLOW Capability | Originating Reference(s) | Adaptation for LEXFLOW (React + Express + PostgreSQL/Prisma) |
+| Repository | Inspection Scope & Coverage | Verification Notes |
 | --- | --- | --- |
-| Multi-tenant `Organization` + RBAC (`roles`, `permissions`) | JuridicAI | Prisma relational tables + Express tenant/RBAC middleware |
-| Immutable `AuditLog` + PII protection & retention | JuridicAI + Clerk (`audit_event`) | Service-layer audit emitter + masked/restricted PII fields |
-| Background jobs, retries, export jobs | JuridicAI (`BullMQ` + `Redis`) | Redis + BullMQ workers (Phase 10+) |
-| Modular intake, blacklist, email/webhook/integration adapters | AnikaLegal Clerk | Optional Express adapters under `integrations/` & `webhooks/` (Phase 10) |
-| Office/firm settings & branding | AnikaLegal Clerk (`office`) + JuridicAI (`tenants`) | `Organization` settings & branches (Phase 6/10) |
-| Case lifecycle, priorities, notes, hearings, search/filter/pagination | Court Case Management | Normalized Prisma entities (`Case`, `Hearing`, `CaseNote`, `CaseEvent`) |
-| Dashboard metrics, dark mode, CSV/PDF exports | Court Case Management + JuridicAI | Real PostgreSQL aggregate queries + Tailwind dark mode + export jobs |
+| **JuridicAI** | **Substantial (Architecture, Migrations, Modules, Inertia Pages, Tests)** | Inspected all `app/modules/`, `database/migrations/` (56 files), `start/`, `config/`, `inertia/`, `package.json`, `LICENSE`, `tests/` (76 specs). Domain-specific Brazilian tribunal parsers not copied. |
+| **AnikaLegal Clerk** | **Substantial (Apps, Core Models, Settings, Frontend Features, Tests, CI)** | Inspected all `app/` sub-apps, `core/models/`, `clerk/urls.py`, `clerk/settings/*.py`, `pyproject.toml`, `frontend/package.json`, `frontend/src/features/`, `.github/workflows/`. Treated as reference-only due to missing license. |
+| **Court Case Management** | **Complete (100% of files)** | Small repository: inspected `README.md`, `LICENSE`, `schema.sql`, and all `PHP/` source files directly. |
