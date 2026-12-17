@@ -58,15 +58,15 @@ Verified directly via command execution on Windows:
 ## 5. Misalignments Found Against Master Architecture
 
 1. **Missing Top-Level Folders**: `infra/` and `scripts/` requested by Section 8 were missing from the initial skeleton -> **Fixed in this audit**.
-2. **Module Expansion Needed**: Initial Phase 1 docs covered 9 high-level modules; the Master Specification expands scope to **16 modules (A–P)**, adding intake & blacklist (`L`), integrations/webhooks (`K`), global search/exports (`O`), and deeper RBAC/permissions, court directory, document versions, expenses, and refunds -> **Aligned across `FEATURE_MATRIX.md`, `DATABASE_SCHEMA.md`, `API_DOCUMENTATION.md`, and `ARCHITECTURE.md`**.
-3. **Database Entities Needed**: Initial ER diagram covered ~13 entities; Section 5 specifies evaluating **32 entities** (including `organization_members`, `roles`, `permissions`, `role_permissions`, `client_contacts`, `client_intakes`, `courts`, `court_locations`, `case_parties`, `case_notes`, `document_versions`, `task_comments`, `expenses`, `notification_preferences`, `integrations`, `webhook_events`, `contact_blacklist`) -> **Evaluated and mapped in `docs/DATABASE_SCHEMA.md`**.
+2. **Module Expansion Needed**: Initial Phase 1 docs covered 9 high-level modules; the Master Specification expands scope to **16 modules (A–P)**, adding intake & blacklist (`L`), integrations/webhooks (`K`), global search/exports (`O`), and deeper RBAC/permissions, court directory, document versions, expenses, and refunds -> **Aligned across `FEATURE_TRACEABILITY_MATRIX.md`, `FEATURE_GAP_ANALYSIS.md`, `DATABASE_SCHEMA.md`, `API_BLUEPRINT.md`, and `ARCHITECTURE.md`**.
+3. **Database Entities Needed**: Initial ER diagram covered ~13 entities; V2 expands this to **42 normalized entities** (including `organization_branches`, `user_sessions`, `login_history`, `organization_members`, `roles`, `permissions`, `role_permissions`, `client_contacts`, `client_intakes`, `conflict_checks`, `courts`, `court_locations`, `judges`, `case_parties`, `case_notes`, `hearing_outcomes`, `deadlines`, `document_versions`, `document_access_logs`, `task_comments`, `workflow_templates`, `fee_agreements`, `expenses`, `notification_preferences`, `integrations`, `webhook_events`, `contact_blacklist`) -> **Evaluated and mapped in `docs/DATABASE_SCHEMA.md`**.
 4. **Execution Plan Granularity**: Initial `ROADMAP.md` had 9 phases; Master Specification defines **Phases 0–14** -> **Aligned in `docs/IMPLEMENTATION_ROADMAP.md`**.
 
 ---
 
 ## 6. Recommended Next Action
 
-Approve this audit and `FEATURE_MATRIX.md`, then proceed to **Phase 4 & Phase 5 (Foundation + Database + First Vertical Slice)**:
+Approve all architecture & audit stages (`FEATURE_TRACEABILITY_MATRIX.md`, `FEATURE_GAP_ANALYSIS.md`, `DATABASE_SCHEMA.md`, `API_BLUEPRINT.md`, `SECURITY_ARCHITECTURE.md`, `THREAT_MODEL.md`, `IMPLEMENTATION_ROADMAP.md`), then proceed to **Phase 4 & Phase 5 (Foundation + Database + First Vertical Slice)**:
 1. Initialize `frontend/` (React + TypeScript + Vite + Tailwind + shadcn/ui) and `backend/` (Express + TypeScript + Prisma + Zod).
 2. Provision local PostgreSQL (and Redis) via Docker Compose in `infra/`.
 3. Implement normalized Prisma schema + initial migration + synthetic seed.
