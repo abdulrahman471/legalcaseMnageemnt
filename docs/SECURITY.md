@@ -1,51 +1,34 @@
-# Security Architecture & Privacy Controls — LEXFLOW
+# Security Architecture & Governance — LEXFLOW
 
-## 1. Synthetic Data Policy (Mandatory in Development)
+## 1. Core Security Principles
 
-Because LEXFLOW handles sensitive legal workflows:
-- **Use strictly fictional client names, phone numbers, addresses, PAN/GSTIN placeholders, CNR numbers, and case facts** during development, seeding, testing, and public demos.
-- Never commit real client documents, court records, or production credentials to the repository.
-
----
-
-## 2. Authentication & Session Security (Phase 4)
-
-- **Password Hashing**: `bcrypt` (configurable salt rounds via `BCRYPT_SALT_ROUNDS`, default `12`) or `argon2id`. Never store or log plaintext passwords.
-- **Token Lifecycle**: Short-lived access tokens + rotated refresh tokens with revocation support.
-- **Brute-Force Protection**: Rate limiting on `/auth/login` and sensitive endpoints.
+1. **Multi-Tenant Isolation**: Every query and mutation enforces `organizationId` scoping from the authenticated server-side token/session, never trusting client-supplied tenant IDs without membership verification.
+2. **Defense in Depth**: Strict Zod validation, Prisma parameterized queries (SQL injection prevention), output encoding/XSS protection, HTTP security headers (`helmet`), explicit CORS allowlist, and rate limiting on auth and public intake routes.
+3. **Immutable Audit Trail**: `audit_logs` records actor, organization, action, resource ID, timestamp, IP/user-agent, and safe before/after metadata. Ordinary application APIs expose **read-only** access (`GET /api/v1/audit-logs`)—no update or delete endpoints.
+4. **Synthetic Data Only**: Development, seeds, tests, and public demos use strictly fictional client and case records.
 
 ---
 
-## 3. Authorization & Multi-Tenant Isolation
+## 2. Authentication & Session Controls (Module A)
 
-- **Organization Isolation**: Every protected query and mutation enforces `organizationId = req.auth.organizationId` at the service/repository layer. Cross-tenant IDs must return `404 Not Found` or `403 Forbidden` without leaking record existence.
-- **RBAC Enforcement**: Route middleware + service-level permission checks verify both role capability and case-level assignment where applicable.
-
----
-
-## 4. Input Validation & Database Safety
-
-- **Zod Validation**: All route params, query strings, and JSON payloads are validated with strict Zod schemas before entering services. Unknown fields are stripped/rejected.
-- **SQL Injection Prevention**: All database access uses Prisma parameterized queries (no unsafe raw string interpolation).
+- **Password Hashing**: `bcrypt` (12+ rounds) or `argon2id`.
+- **Token Security**: Short-lived JWT access tokens + rotated refresh tokens stored hashed in PostgreSQL/Redis with revocation on logout or password reset.
+- **Cookies / CSRF**: When using `HttpOnly`, `Secure`, `SameSite=Lax` cookies for refresh tokens, enforce CSRF/Origin verification on state-changing auth routes.
+- **Account Hardening**: Email verification tokens (time-limited), password reset tokens (hashed, single-use), optional TOTP 2FA, account suspension checks, and login history tracking.
 
 ---
 
-## 5. Document Access Security
+## 3. Document Storage & PII Protection
 
-- Files are **never** served directly from an unauthenticated public static directory.
-- Uploads validate MIME type, extension allowlist, and maximum file size.
-- Downloads/previews pass through an authorized backend endpoint that verifies:
-  1. Authenticated user belongs to the document's `organizationId`.
-  2. User's role (and case assignment, if restricted) permits viewing the document.
-  3. Access is logged in `AuditLog`.
+- **Private Storage Only**: Uploaded legal documents live outside public web roots (private local vault in dev or private S3 bucket with signed/proxied streaming in production).
+- **Upload Validation**: Enforce MIME-type verification, extension allowlists, file size caps, and sanitized storage keys.
+- **Authorized Downloads**: `GET /api/v1/documents/:id/download` checks authentication, `organizationId`, RBAC permission, and case/client visibility, then logs the download in `audit_logs`.
+- **PII Protection**: Sensitive personal fields (ID numbers, phone/email on client profiles, blacklisted contacts) are protected against unauthorized role exposure and excluded from error logs and unauthenticated endpoints.
 
 ---
 
-## 6. Security Audit Logging
+## 4. Secrets & Integration Safety
 
-Immutable audit records capture `organizationId`, `actorUserId`, `action`, `resourceType`, `resourceId`, `ipAddress`, `userAgent`, and timestamp for:
-- Authentication events (login success/failure, password reset)
-- Role or user status changes
-- Case creation, status updates, and lawyer reassignments
-- Document upload, download, and deletion/archival
-- Invoice creation, voiding, and payment recording
+- Zero secrets in code, git history, or error responses.
+- Startup Zod configuration validation verifies core env vars without printing secret values.
+- Third-party webhooks (`/api/v1/webhooks/:provider`) verify provider HMAC signatures and enforce idempotency keys.

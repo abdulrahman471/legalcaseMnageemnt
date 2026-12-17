@@ -1,63 +1,106 @@
-# Database Schema Design — LEXFLOW (Phase 1 Conceptual Model)
+# Database Schema Design — LEXFLOW
 
-> **Status**: Conceptual Entity-Relationship design. Exact column types, indexes, unique constraints, and `ON DELETE` rules will be finalized in **Phase 2** and implemented in `backend/prisma/schema.prisma` in **Phase 3**.
-
----
-
-## 1. Core Design Principles
-
-1. **Relational Integrity**: PostgreSQL + Prisma ORM with foreign keys and transactional writes for multi-step operations (e.g., recording a payment and updating invoice balance, or logging a hearing outcome and updating a case's next hearing date).
-2. **Tenant Isolation**: Every domain entity includes `organizationId` referencing `Organization.id`.
-3. **Soft Deletes & Traceability**: Critical legal entities (`Client`, `Case`, `Document`, `Invoice`) prefer `deletedAt` / status archival over hard deletion to preserve legal audit history.
-4. **Chronological Case Timeline**: `CaseEvent` captures a unified timeline across hearings, filings, notes, document uploads, and status changes.
+> **Status**: Phase 2/5 Relational Schema Design (Normalized PostgreSQL + Prisma ORM). Exact Prisma schema (`backend/prisma/schema.prisma`) and initial migrations will be generated in **Phase 5**.
 
 ---
 
-## 2. Conceptual Entity-Relationship Diagram
+## 1. Design Principles
+
+1. **Normalized Relational Schema**: Foreign keys, composite indexes, unique constraints, and `createdAt`/`updatedAt` timestamps on all core tables.
+2. **Organization Ownership**: Every tenant-owned record includes `organizationId` (with compound indexes like `(organizationId, status)` and `(organizationId, createdAt)`).
+3. **Transactions**: Multi-record operations (firm registration + owner membership + default roles; intake conversion -> client + case + event; payment recording -> invoice balance recalculation; hearing outcome -> next hearing date + case event) execute inside `prisma.$transaction(...)`.
+4. **Immutable Audit Trail**: `audit_logs` has no update/delete APIs.
+
+---
+
+## 2. Evaluated Entity Inventory (32 Entities)
+
+### Identity, Tenancy & RBAC
+- `organizations` — Firm/tenant root, branding, settings, subscription-ready fields.
+- `organization_members` — Links `users` <-> `organizations` with `roleId`, status (`ACTIVE`, `INVITED`, `SUSPENDED`), and branch/office metadata.
+- `users` — Global identity (email, `passwordHash`, 2FA secret/enabled, `emailVerifiedAt`, `lastLoginAt`).
+- `roles` — Organization-scoped or system-template roles (`FIRM_OWNER`, `ADMIN`, `LAWYER`, `STAFF`, `ACCOUNTANT`, `CLIENT_PORTAL`).
+- `permissions` — Granular capability keys (e.g., `cases:read`, `cases:write`, `documents:download`, `audit:read`).
+- `role_permissions` — Join table linking `roles` <-> `permissions`.
+
+### Clients, Intake & Blacklist
+- `clients` — Individual or corporate clients, type, KYC/ID metadata, verification status, soft delete (`deletedAt`).
+- `client_contacts` — Secondary contacts/authorized representatives for corporate or individual clients.
+- `client_intakes` — Public/internal matter intake submissions, review status, conversion tracking (`convertedClientId`, `convertedCaseId`).
+- `contact_blacklist` — Blocked emails/phones/domains per organization to prevent spam or conflicted intake.
+
+### Lawyers, Courts & Cases
+- `lawyers` — Advocate profile (`userId`, bar enrollment ID, qualifications, practice areas, availability).
+- `courts` — Court directory (name, type: Supreme Court / High Court / District Court / Tribunal, jurisdiction).
+- `court_locations` — Physical court complex/bench locations linked to `courts`.
+- `cases` — Central matter (`caseRef`, `courtCaseNumber`, `cnrNumber`, title, description, category, status, priority, outcome, `filingDate`, `closedAt`, `deletedAt`).
+- `case_parties` — Clients, petitioners, respondents, opposing parties, and opposing counsel linked to `cases` (supports conflict-of-interest checks).
+- `case_lawyers` — Join table linking `cases` <-> `lawyers` with assignment role (`LEAD`, `ASSOCIATE`, `ASSISTING`) and assignment timestamps.
+- `case_events` — Unified chronological case timeline (status changes, hearings, documents, assignments, notes).
+- `case_notes` — Threaded internal or explicitly client-visible notes (`parentNoteId` for threading, `isClientVisible`).
+
+### Hearings, Documents & Tasks
+- `hearings` — Scheduled court hearings (`hearingDate`, `courtId`, `courtroom`, `judgeName`, `purpose`, `hearingType`, `outcome`, `adjournmentReason`, `nextHearingDate`, `assignedLawyerId`).
+- `documents` — Document metadata (`caseId`, `clientId`, `category`, `title`, `isClientVisible`, `retentionUntil`, `deletedAt`).
+- `document_versions` — Versioned file records (`documentId`, `versionNumber`, `storageKey`, `mimeType`, `sizeBytes`, `checksum`, `uploadedById`).
+- `tasks` — Case or personal tasks (`title`, `status`, `priority`, `dueDate`, `assigneeId`, `recurrenceRule`, `boardOrder`).
+- `task_comments` — Threaded comments and updates on tasks.
+
+### Billing & Finance
+- `invoices` — Client/case invoices (`invoiceNumber`, `billingType`: HOURLY/FIXED/RETAINER, `subtotal`, `taxAmount`, `totalAmount`, `paidAmount`, `status`, `dueDate`).
+- `invoice_items` — Line items (description, quantity/hours, unit rate, tax rate, amount).
+- `payments` — Payment records against `invoices` (`amount`, `method`, `referenceNo`, `paidAt`, `isRefund`, `notes`).
+- `expenses` — Billable/non-billable case expenses (court fees, stamp duty, clerkage, travel).
+
+### Notifications, Integrations & Governance
+- `notifications` — In-app/email notification records (`userId`, `type`, `title`, `payload`, `readAt`).
+- `notification_preferences` — Per-user channel/event preferences.
+- `integrations` — Organization-scoped integration configs (SMTP, MS Graph, SharePoint, Slack, Twilio) with encrypted/masked config metadata and connection status.
+- `webhook_events` — Inbound/outbound webhook delivery logs, idempotency keys, signature status, retry count.
+- `audit_logs` — Immutable actor, `organizationId`, action, resource type/id, `beforeJson`, `afterJson`, IP/user-agent, timestamp.
+
+---
+
+## 3. Conceptual ER Diagram
 
 ```mermaid
 erDiagram
-    Organization ||--o{ User : "employs"
-    Organization ||--o{ Client : "manages"
+    Organization ||--o{ OrganizationMember : "has"
+    User ||--o{ OrganizationMember : "joins"
+    Role ||--o{ OrganizationMember : "assigned"
+    Role ||--o{ RolePermission : "grants"
+    Permission ||--o{ RolePermission : "mapped"
+
+    Organization ||--o{ Client : "owns"
+    Client ||--o{ ClientContact : "has"
+    Organization ||--o{ ClientIntake : "receives"
+    Organization ||--o{ ContactBlacklist : "blocks"
+
+    User ||--o| Lawyer : "profile"
+    Court ||--o{ CourtLocation : "branches"
+
     Organization ||--o{ Case : "owns"
-    Organization ||--o{ AuditLog : "records"
-
-    User ||--o| LawyerProfile : "has optional"
-    User ||--o{ CaseAssignment : "assigned via"
-    User ||--o{ Task : "assigned to"
-    User ||--o{ Notification : "receives"
-    User ||--o{ AuditLog : "acts in"
-
-    Client ||--o{ Case : "files / defends"
-    Client ||--o{ Invoice : "billed via"
-
-    Case ||--o{ CaseAssignment : "has lawyers"
+    Court ||--o{ Case : "hears"
+    Case ||--o{ CaseParty : "involves"
+    Client ||--o{ CaseParty : "participates"
+    Case ||--o{ CaseLawyer : "assigns"
+    Lawyer ||--o{ CaseLawyer : "handles"
+    Case ||--o{ CaseEvent : "logs"
+    Case ||--o{ CaseNote : "annotates"
     Case ||--o{ Hearing : "schedules"
-    Case ||--o{ Document : "attaches"
+    Case ||--o{ Document : "stores"
+    Document ||--o{ DocumentVersion : "versions"
     Case ||--o{ Task : "tracks"
-    Case ||--o{ Invoice : "generates"
-    Case ||--o{ CaseEvent : "logs timeline"
+    Task ||--o{ TaskComment : "discusses"
 
-    Invoice ||--o{ InvoiceItem : "contains"
-    Invoice ||--o{ Payment : "receives"
+    Case ||--o{ Invoice : "bills"
+    Client ||--o{ Invoice : "billed"
+    Invoice ||--o{ InvoiceItem : "items"
+    Invoice ||--o{ Payment : "payments"
+    Case ||--o{ Expense : "incurs"
+
+    Organization ||--o{ Integration : "configures"
+    Organization ||--o{ WebhookEvent : "logs"
+    Organization ||--o{ AuditLog : "audits"
+    User ||--o{ Notification : "receives"
 ```
-
----
-
-## 3. Core Entities Summary
-
-| Entity | Purpose | Key Relationships |
-| --- | --- | --- |
-| **Organization** | Law firm / tenant root | Has many Users, Clients, Cases, AuditLogs |
-| **User** | Authenticated account with role & status | Belongs to Organization; optional LawyerProfile |
-| **LawyerProfile** | Advocate-specific metadata (bar council ID, specialization) | 1:1 with User |
-| **Client** | Individual or corporate client profile | Belongs to Organization; has many Cases, Invoices |
-| **Case** | Central legal matter (CNR, court, stage, status, deadlines) | Belongs to Organization & Client; has Assignments, Hearings, Documents, Tasks, Invoices, Events |
-| **CaseAssignment** | Join table linking Cases and Lawyers with assignment role | Belongs to Case & User |
-| **Hearing** | Court appearance date, bench/hall, outcome, next date | Belongs to Organization & Case |
-| **Document** | File metadata, storage key, category, uploader | Belongs to Organization & Case (optional Hearing) |
-| **Task** | Actionable deadline assigned to a firm member | Belongs to Organization, optional Case, Assignee |
-| **Invoice / InvoiceItem / Payment** | INR billing, line items, and payment receipts | Belongs to Organization, Client, optional Case |
-| **CaseEvent** | Unified chronological case timeline entry | Belongs to Organization & Case |
-| **Notification** | In-app alerts for hearings, tasks, and updates | Belongs to Organization & User |
-| **AuditLog** | Immutable actor/action/resource/diff log | Belongs to Organization & User |

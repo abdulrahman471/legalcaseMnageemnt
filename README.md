@@ -46,7 +46,9 @@ LEXFLOW replaces fragmented tracking with a single relational, role-aware platfo
 lexflow-legal-case-management/
 ├── frontend/               # React + TypeScript SPA (feature-based structure)
 ├── backend/                # Node.js + Express + Prisma modular REST API
-├── docs/                   # Architecture, requirements, schema, security & roadmap docs
+├── docs/                   # Audit, Architecture, Schema, API, Env, Security & Roadmap docs
+├── infra/                  # Docker Compose & deployment configs
+├── scripts/                # Verification, seed & operational scripts
 ├── .github/workflows/      # CI/CD pipelines (added in later phases)
 ├── AGENTS.md               # Project-wide engineering rules for AI-assisted development
 ├── .env.example            # Environment variable template
@@ -59,14 +61,19 @@ lexflow-legal-case-management/
 
 ## Documentation Index
 
+- [Project Audit](docs/PROJECT_AUDIT.md) — Current workspace, Git, toolchain, and gap audit.
+- [Reference Analysis](docs/REFERENCE_ANALYSIS.md) — Verified comparison of JuridicAI, AnikaLegal Clerk, and Court Case Management.
+- [Feature Matrix](docs/FEATURE_MATRIX.md) — Status classification and provenance for all modules (A–P + AI).
 - [Project Overview](docs/PROJECT_OVERVIEW.md) — Vision, inspirations, domain scope, and module connectivity.
-- [Requirements](docs/REQUIREMENTS.md) — Functional and non-functional requirements across all 9 modules.
+- [Requirements](docs/REQUIREMENTS.md) — Functional and non-functional requirements.
 - [Architecture](docs/ARCHITECTURE.md) — System boundaries, backend 6-file module pattern, frontend feature layout, and multi-tenancy.
-- [Database Schema](docs/DATABASE_SCHEMA.md) — Conceptual ER relationships, core entities, tenant isolation, and auditability rules.
-- [API Documentation](docs/API_DOCUMENTATION.md) — REST conventions, error envelope, auth headers, and planned endpoints.
+- [Database Schema](docs/DATABASE_SCHEMA.md) — Normalized 32-entity design and ER diagram.
+- [API Documentation](docs/API_DOCUMENTATION.md) — `/api/v1/` REST conventions, error envelope, and endpoint inventory.
+- [Environment Setup](docs/ENVIRONMENT_SETUP.md) — Full environment variable inventory and local prerequisites.
 - [Security](docs/SECURITY.md) — Authentication, RBAC, tenant isolation, document protection, and synthetic-data policy.
 - [User Roles](docs/USER_ROLES.md) — Firm roles, permissions matrix, and future external/court role extensibility.
-- [Roadmap](docs/ROADMAP.md) — Phased implementation plan from Phase 1 (Foundation) to Phase 9 (AI Integration).
+- [Implementation Roadmap](docs/IMPLEMENTATION_ROADMAP.md) — Phased execution plan (Phases 0–14) and vertical-slice sequence.
+- [Test Report](docs/TEST_REPORT.md) — Verified command and test execution baseline.
 
 ---
 

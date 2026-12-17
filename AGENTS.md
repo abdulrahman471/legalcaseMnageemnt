@@ -29,8 +29,8 @@
 9. **Never expose secrets in source code.** Use environment variables documented in `.env.example`; never commit `.env` files, credentials, or private keys.
 10. **Write reusable components.** Keep shared UI primitives in `frontend/src/components/` and shared backend utilities in `backend/src/shared/`.
 11. **Handle errors consistently.** Use centralized error classes and Express error-handling middleware returning a uniform JSON error envelope.
-12. **Do not implement unapproved features.** Stick to the current development phase in `docs/ROADMAP.md` and ask before adding unscheduled dependencies or modules.
-13. **Update documentation when architecture changes.** Keep `docs/` (`DATABASE_SCHEMA.md`, `API_DOCUMENTATION.md`, `ARCHITECTURE.md`, `USER_ROLES.md`, `ROADMAP.md`) in sync with code changes.
+12. **Do not implement unapproved features.** Stick to the current development phase in `docs/IMPLEMENTATION_ROADMAP.md` and ask before adding unscheduled dependencies or modules.
+13. **Update documentation when architecture changes.** Keep `docs/` (`DATABASE_SCHEMA.md`, `API_DOCUMENTATION.md`, `ARCHITECTURE.md`, `USER_ROLES.md`, `FEATURE_MATRIX.md`, `IMPLEMENTATION_ROADMAP.md`) in sync with code changes.
 14. **Test changes before marking a feature complete.** Verify API endpoints, validation, tenant isolation, and UI flows before merging a feature branch into `develop`.
 
 ---

@@ -2,7 +2,7 @@
 
 ## 1. High-Level Architecture
 
-LEXFLOW uses a cleanly separated **Client–Server Monorepo** architecture:
+LEXFLOW uses one consistent monorepo architecture (no Django, PHP, or AdonisJS):
 
 ```text
 +-----------------------------------+        HTTPS / REST JSON        +------------------------------------+
@@ -10,62 +10,62 @@ LEXFLOW uses a cleanly separated **Client–Server Monorepo** architecture:
 |  React + TypeScript + Vite        |                                 |  Node.js + Express + TypeScript    |
 |  Tailwind CSS + shadcn/ui         | <------------------------------ |  Zod Validation + RBAC Middleware  |
 |  React Router + TanStack Query    |                                 |  Modular Domain Services           |
+|  React Hook Form + Zod + Recharts |                                 |  Centralized Error Handling        |
 +-----------------------------------+                                 +------------------------------------+
                                                                                  |               |
-                                                                      Prisma ORM |               | Storage / Jobs
+                                                                      Prisma ORM |               | BullMQ / S3
                                                                                  v               v
                                                                       +----------------+   +--------------+
-                                                                      |   PostgreSQL   |   | Object Store |
-                                                                      |  (Primary DB)  |   | Redis (P6+)  |
+                                                                      |   PostgreSQL   |   | Redis + S3/  |
+                                                                      |  (Primary DB)  |   | Local Vault  |
                                                                       +----------------+   +--------------+
 ```
 
 ---
 
-## 2. Multi-Tenancy Model
+## 2. Monorepo Structure
 
-Inspired by JuridicAI, every business table is scoped to an **`Organization`** (law firm / tenant) via `organizationId`:
-- Authentication tokens carry `userId`, `organizationId`, and `role`.
-- Middleware resolves the authenticated tenant context on every protected request.
-- Repositories **must** include `organizationId` in queries and mutations so tenants can never read or mutate another firm's records.
-- Even when running a single-firm demo, `organizationId` remains mandatory across the data layer.
-
----
-
-## 3. Backend Modular Pattern (`backend/src/modules/`)
-
-Inspired by AnikaLegal Clerk's domain separation, each business capability owns an isolated module:
-`auth`, `users`, `organizations`, `clients`, `cases`, `lawyers`, `hearings`, `documents`, `billing`, `tasks`, `notifications`, `audit`.
-
-Each module follows a strict **6-file responsibility split**:
-
-| File | Responsibility | Allowed Dependencies |
-| --- | --- | --- |
-| `<module>.routes.ts` | Express router, auth/RBAC middleware, validation wiring | Controller, Middleware, Validation |
-| `<module>.controller.ts` | Parse HTTP req (`params`, `query`, `body`), send uniform JSON response | Service, Types |
-| `<module>.service.ts` | Business rules, tenant checks, cross-module orchestration, audit emission | Repository, other Services, Shared |
-| `<module>.repository.ts` | Prisma queries, transactions, sorting, pagination | Prisma Client, Types |
-| `<module>.validation.ts` | Zod schemas for request validation | Zod |
-| `<module>.types.ts` | TypeScript interfaces, DTOs, filter types | None / Shared types |
-
-**Hard Rule**: Controllers never import Prisma or contain SQL/database logic.
+```text
+lexflow-legal-case-management/
+├── frontend/               # React + TypeScript SPA
+├── backend/                # Express + TypeScript + Prisma REST API
+├── docs/                   # Audit, Architecture, Schema, API, Env, Security, Roadmap
+├── infra/                  # Docker Compose (Postgres, Redis) & deployment manifests
+├── scripts/                # Seed, verification, and operational scripts
+├── .github/workflows/      # CI/CD pipelines
+├── AGENTS.md
+└── .env.example
+```
 
 ---
 
-## 4. Frontend Feature Pattern (`frontend/src/`)
+## 3. Multi-Tenant Data Isolation
 
-- `app/` — App shell, providers (Router, QueryClient, Auth context), global styles.
-- `layouts/` — Authenticated sidebar/topbar layout, public auth layout.
-- `routes/` — Route definitions and role-guarded route wrappers.
-- `components/` — Reusable UI primitives (buttons, tables, modals, badges, empty states).
-- `features/<feature>/` — Feature-owned API hooks, forms, tables, and views (`dashboard`, `clients`, `cases`, `lawyers`, `hearings`, `documents`, `billing`, `tasks`).
-- `hooks/` — Shared React hooks (`useDebounce`, `usePagination`, etc.).
-- `lib/` — Typed HTTP client, date/INR formatters, constants.
-- `types/` — Shared frontend API response and entity types.
+- Every business table carries `organizationId` (FK -> `organizations.id`).
+- Authentication context injects `userId`, `organizationId`, and resolved `permissions` into `req.auth`.
+- Repositories enforce `organizationId` in every query/mutation; cross-tenant IDs never leak existence.
+- Multi-organization membership is supported via `organization_members`, enabling an organization switcher on the frontend.
 
 ---
 
-## 5. Future Extensibility
+## 4. Backend Modular Pattern (`backend/src/modules/`)
 
-- **External Legal Professionals & Court Administration**: Role definitions and `CaseParticipant` / `Organization` relationships are designed so external co-counsel, clients, or court-admin views can be layered via RBAC policies without rewriting core tables.
-- **Background Jobs & AI (Phases 6 & 9)**: Redis/BullMQ workers for reminders and document indexing, plus an isolated AI assistant service for document summarization and RAG search with mandatory human-in-the-loop review.
+Modules cover all 16 business domains (A–P):
+`auth`, `organizations`, `users`, `roles`, `clients`, `intakes`, `lawyers`, `courts`, `cases`, `hearings`, `documents`, `notes`, `tasks`, `billing`, `notifications`, `integrations`, `webhooks`, `reports`, `audit`, `search`.
+
+Each backend module maintains strict separation across 6 files:
+- `*.routes.ts` — Express routes, auth/permission guards, Zod validation middleware
+- `*.controller.ts` — HTTP request parsing and uniform JSON response formatting
+- `*.service.ts` — Business rules, transactions, tenant/permission checks, audit emission
+- `*.repository.ts` — Prisma ORM queries, pagination, sorting, and database transactions
+- `*.validation.ts` — Zod schemas (`params`, `query`, `body`)
+- `*.types.ts` — TypeScript DTOs and filter interfaces
+
+**Hard Rule**: Controllers never contain Prisma calls or raw SQL.
+
+---
+
+## 5. Optional Integrations & Async Jobs
+
+- **BullMQ + Redis**: Asynchronous hearing/task reminders, email delivery retries, webhook ingestion, and CSV/PDF export jobs.
+- **Modular Integration Adapters (Module K)**: Email/SMTP, Microsoft Graph, SharePoint, Slack, Twilio, and signed Webhooks sit behind clean adapter interfaces so the core app runs 100% locally without external API keys.
