@@ -2,22 +2,18 @@
 
 ## 1. Product Levels & Definition of Done
 
-### LEVEL 1 — Essential Working MVP *(Phases 4–8 Core)*
-- **Scope**: Authentication, organizations, RBAC permissions, clients, lawyers/staff, cases (configurable lifecycle & parties), courts & hearings (conflict detection), private documents (upload/download/audit), tasks/Kanban, real-DB dashboard.
-- **DB**: `organizations`, `organization_members`, `users`, `user_sessions`, `roles`, `permissions`, `role_permissions`, `clients`, `lawyers`, `courts`, `cases`, `case_parties`, `case_lawyers`, `hearings`, `documents`, `document_versions`, `document_access_logs`, `tasks`, `audit_logs`.
+### LEVEL 1 — Release 1: Working Legal Management MVP *(Phases 4–8 Core)*
+- **Scope**: Authentication (register, login, logout, email verification, password reset, sessions), organization isolation, RBAC & memberships, clients, lawyers/staff, cases (configurable lifecycle & `CaseParty`), court directory, hearings & calendar (with conflict detection), private document uploads & permissions, tasks/Kanban, notes & timeline, real-DB dashboard, immutable audit logging, search & pagination.
+- **DB**: `organizations`, `organization_members`, `users`, `user_sessions`, `roles`, `permissions`, `role_permissions`, `clients`, `lawyers`, `courts`, `cases`, `case_parties`, `case_lawyers`, `case_notes`, `case_events`, `hearings`, `documents`, `document_versions`, `document_access_logs`, `tasks`, `audit_logs`.
 - **DoD**: Backend starts, migrations run, frontend builds & connects to `/api/v1/`, auth/RBAC/tenant isolation/CRUD Vitest + Supertest suites pass.
 
-### LEVEL 2 — Complete Legal Operations *(Phases 7–11 Core)*
-- **Scope**: Client intake + conflict screening, case timelines & threaded notes, statutory deadlines & limitation tracker, fee agreements, INR invoices/expenses/partial payments/PDF, BullMQ notifications/reminders, CSV/PDF reports, Audit Center.
+### LEVEL 2 — Release 2: Complete Legal Operations *(Phases 7–11 Core)*
+- **Scope**: Client intake & conflict screening, legal deadlines & limitation tracker, BullMQ notifications & reminders, fee agreements, INR invoices/expenses/partial payments/refunds/PDF, CSV/Excel/PDF reports, advanced workload management.
 - **DoD**: Transactional billing & intake conversion verified, async job tests pass, real PostgreSQL analytics verified, role matrix tested.
 
-### LEVEL 3 — Advanced Firm Operations *(Phases 10–13)*
-- **Scope**: Multi-office branches, workflow/approval templates, restricted Client Portal, document versioning & partner approval, global search, legal research library, optional integrations (SMTP, MS Graph, SharePoint, Slack, Twilio, Webhooks), retention policies, Docker/CI/CD deployment.
-- **DoD**: Client portal isolation verified (`403` on internal data), optional integrations fail safely when unconfigured, Playwright E2E + CI pipeline green.
-
-### LEVEL 4 — AI Capabilities *(Phase 14)*
-- **Scope**: Document summarization, OCR text extraction pipeline, org-isolated RAG search, drafting assistance, hearing prep assistant.
-- **DoD**: Strict `organizationId` & permission filtering on embeddings/retrieval; mandatory human-review disclaimer & UI gate.
+### LEVEL 3 — Release 3: Advanced Legal SaaS & AI *(Phases 10–14)*
+- **Scope**: Restricted Client Portal, document versioning & partner approval workflows, multi-office branches, optional integrations (SMTP, MS Graph, SharePoint, Slack, Twilio, Webhooks), legal research library, advanced analytics, backup/DR drills, plus Phase 14 AI capabilities (OCR, summarization, org-isolated RAG search, hearing prep assistant with human-review gate).
+- **DoD**: Client portal isolation verified (`403` on internal data), optional integrations fail safely when unconfigured, Playwright E2E + CI pipeline green, AI retrieval strictly org-isolated.
 
 ---
 

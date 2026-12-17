@@ -1,17 +1,29 @@
-# Data Privacy & Governance — LEXFLOW
+# Data Privacy & Confidentiality Policy — LEXFLOW
 
-## 1. Synthetic Data Mandate (Development & Public Demos)
-
-- **Strictly fictional data** (synthetic client names, addresses, phone numbers, email addresses, PAN/GSTIN placeholders, and case descriptions) must be used in all local seeds, tests, screenshots, and public demo deployments.
-- Never commit real client records, court orders, or PII to the repository.
+> **Compliance Disclaimer**: The policies below describe **proposed product and engineering privacy controls** for LEXFLOW. They do **not** constitute legal advice or automatic compliance with the Digital Personal Data Protection (DPDP) Act, 2023 (India) or Bar Council rules; formal legal/compliance assessment is required before processing live client records.
 
 ---
 
-## 2. Privacy Controls for Real Legal Operations (DPDP Act, 2023 Readiness)
+## 1. Synthetic Data Mandate (Development & Public Demos)
 
-1. **Data Minimization & Purpose Limitation**: Collect only fields needed for client representation, conflict screening, court filings, and statutory billing.
-2. **PII Masking & Audited Reveal**: Sensitive identifiers (e.g., masked PAN/Aadhaar/government IDs—never store full Aadhaar unnecessarily) are masked in standard list/detail responses and revealed only via an explicit `clients:pii_reveal` action recorded in `audit_logs`.
-3. **Consent Tracking**: `clients.consentRecordedAt` and intake privacy notices capture explicit consent metadata during client onboarding.
-4. **Data Retention & Erasure**: Configurable organization retention policies (`retentionDays`) govern archival and purge workflows after statutory limitation/bar retention periods, while preserving immutable financial/audit obligations where legally required.
-5. **Data Export & Access Rights**: Support structured export of a client's authorized profile/matter data and controlled account deactivation/erasure workflows.
-6. **Encryption**: TLS 1.2+ in transit; encrypted storage at rest for database volumes, backups, and sensitive `integrations.configEncrypted` secrets.
+- All local development seeds, automated tests, screenshots, and public demonstrations **must use strictly fictional client, lawyer, and case data**. Real client PII or court filings must never be committed to Git.
+
+---
+
+## 2. Personal Data Categories & Confidentiality
+
+- **Identity & Contact Data**: Client names, emails, phone numbers, addresses, corporate authorized contacts.
+- **Sensitive Identifiers**: Masked PAN (`panMasked`) or GSTIN (`gstin`) where legally needed for invoicing/KYC—never collect unnecessary Aadhaar numbers.
+- **Privileged Legal Data**: Case pleadings, internal strategy notes, hearing outcomes, conflict-check findings, and confidential documents.
+
+---
+
+## 3. Privacy & Governance Controls (Planned)
+
+1. **Data Minimization & Purpose Limitation**: Collect only fields required for legal representation, conflict screening, court scheduling, and statutory billing.
+2. **Access Restrictions & PII Masking**: Sensitive identifiers are masked in list/detail responses; explicit reveal requires `clients:pii_reveal` and writes an immutable `AuditLog` entry.
+3. **Consent & Retention**: `Client.consentRecordedAt` records onboarding consent; `Organization.retentionDays` governs retention schedules.
+4. **Deletion & Legal Holds**: Soft deletion (`deletedAt`) preserves statutory billing and litigation audit trails; active legal holds prevent premature purge of retained records.
+5. **Data Export & Subject Requests**: Authorized firm admins can export client/matter data (`REQ-REPORT-002`); every export is logged in `AuditLog`.
+6. **Backup Retention & Incident Response**: Encrypted daily DB backups with defined retention windows; structured logging + `AuditLog` enable forensic investigation during incident response.
+7. **Third-Party Processors & Future AI**: External integrations (SMTP, MS Graph, Slack, Twilio, S3) are optional and configured per org; Phase 14 AI processing must enforce strict `organizationId` isolation and avoid training external models on confidential firm documents.

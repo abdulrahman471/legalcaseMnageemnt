@@ -1,10 +1,25 @@
 # Security Architecture — LEXFLOW
 
-## 1. Defense-in-Depth Layers
+> **Implementation Status**: All controls below are **Design / Planned (Not Yet Implemented)** and will be verified via automated security, RBAC, and tenant-isolation tests starting in Release 1.
 
-1. **Network & HTTP Layer**: `helmet` security headers, strict CORS allowlist (`APP_URL`), JSON body size limits, rate limiting on `/auth/*` and `/intakes/public/*`.
-2. **Authentication Layer**: `bcrypt` (`>=12` rounds) or `argon2id` password hashing; short-lived JWT access tokens; rotated, hashed refresh tokens stored in `user_sessions`; optional TOTP 2FA; session revocation on password reset/logout/suspension.
-3. **Tenant & Authorization Layer**: Every protected request resolves `organizationId` from verified `organization_members` (`ACTIVE`) and checks RBAC permission keys (`requirePermission`) + object-level rules (e.g., `CLIENT_PORTAL` restricted to own linked cases/invoices).
-4. **Validation & Persistence Layer**: Strict Zod schemas on `params`, `query`, and `body` stripping unknown keys; Prisma ORM parameterized queries (zero string-interpolated SQL); ACID transactions for sensitive state transitions.
-5. **Document & Secret Layer**: Private vault outside web root (`STORAGE_LOCAL_DIR` or private S3 bucket), MIME/magic-byte + extension + size validation, optional malware-scanner hook, authorized streaming downloads logged to `document_access_logs` + `audit_logs`, startup Zod env validation.
-6. **Immutable Audit Layer**: Append-only `audit_logs` capturing `organizationId`, `actorUserId`, `action`, `resourceType`, `resourceId`, `beforeJson`, `afterJson`, `ipAddress`, `userAgent`, `createdAt` with zero update/delete API endpoints.
+---
+
+## 1. Security Control Matrix (Mapped to Requirements & Threats)
+
+| Domain | Planned Security Control | Related `REQ-*` | Mitigates `THR-*` |
+| --- | --- | --- | --- |
+| **Password Hashing** | `bcrypt` (`>= 12` rounds) or `argon2id`; never log or return `passwordHash`. | `REQ-AUTH-001` | `THR-05` |
+| **Auth & Refresh Rotation** | 15m JWT access token + 7d refresh token hashed in `user_sessions`; rotation on every refresh; reuse of a rotated token revokes the entire `tokenFamilyId`. | `REQ-AUTH-003` | `THR-06`, `THR-07` |
+| **Cookie & CSRF Protection** | When refresh tokens are stored in cookies: `HttpOnly`, `Secure` (prod), `SameSite=Lax` + Origin/Referer verification and CSRF token check on cookie-authenticated mutations. | `REQ-AUTH-003` | `THR-06` |
+| **Session Revocation & Recovery** | `DELETE /auth/sessions/:id` revokes individual sessions; password reset (`PasswordResetToken`, 1h single-use SHA-256 hash) revokes **all** user sessions. | `REQ-AUTH-002`, `REQ-AUTH-003` | `THR-06` |
+| **Optional MFA (Release 2)** | TOTP-based 2FA (`UserTwoFactorAuth`) with AES-256-GCM encrypted secret and hashed recovery codes. | `REQ-AUTH-004` | `THR-06` |
+| **CORS & HTTP Headers** | `helmet` security headers (CSP, `X-Content-Type-Options: nosniff`, HSTS in prod) + strict CORS origin allowlist (`APP_URL`). | `REQ-ORG-001` | `THR-06` |
+| **RBAC & Resource AuthZ** | Server-side `requirePermission(...)` + resource-level checks (assigned matters, `CLIENT_PORTAL_USER` restricted to own `clientId` + `isClientVisible = true`). | `REQ-ORG-002`, `REQ-PORTAL-001` | `THR-02`, `THR-04` |
+| **Multi-Tenant Isolation & IDOR** | `organizationId` resolved from verified `OrganizationMembership` (never request body); composite tenant FKs in PostgreSQL + optional transaction-scoped `SET LOCAL app.tenant_id` RLS. | `REQ-ORG-001` | `THR-01`, `THR-02` |
+| **Input Validation & SQLi/XSS** | Strict Zod schemas stripping unknown keys; Prisma parameterized queries + allowlisted sort columns; React JSX escaping + HTML sanitization on rich text. | `REQ-CASE-001`, `REQ-NOTE-001` | `THR-04`, `THR-08` |
+| **SSRF Protection** | Outbound webhook/integration URLs (R2/R3) validate HTTPS schemes and block private/loopback IP ranges (`127.0.0.1`, `169.254.169.254`, `10.0.0.0/8`). | `REQ-INTAKE-001` | `THR-10` |
+| **Rate Limiting** | Dedicated rate limits on `/auth/*`, `/intakes/public/*`, and `/documents/:id/download`. | `REQ-AUTH-001`, `REQ-INTAKE-001` | `THR-06` |
+| **File Upload & Private Storage** | MIME + extension allowlist (`pdf`, `docx`, `png`, `jpg`, `txt`), configurable size limit, optional malware-scan adapter, UUID storage keys outside web root, authorized streaming with `Content-Disposition: attachment` + `DocumentAccessLog`. | `REQ-DOC-001`, `REQ-DOC-002` | `THR-03`, `THR-08` |
+| **Encryption & Secrets** | TLS 1.2+ in transit; encrypted DB volumes/backups & `configEncrypted` secrets at rest; `.env` excluded via `.gitignore`; Pino log redaction for tokens/passwords. | `REQ-ORG-001` | `THR-05`, `THR-11` |
+| **Immutable Audit Log** | Append-only `audit_logs` protected by PostgreSQL `BEFORE UPDATE` / `BEFORE DELETE` triggers + zero `PATCH`/`DELETE` APIs. | `REQ-AUDIT-001` | `THR-09` |
+| **Admin Access Boundaries** | `SUPER_ADMIN` manages platform tenant health/lifecycle only; cannot browse confidential firm documents without explicit audited support authorization. | `REQ-ORG-001` | `THR-10` |

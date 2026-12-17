@@ -1,34 +1,24 @@
 # Testing & Acceptance Strategy — LEXFLOW
 
-**Core Rule**: A feature is complete **only** when its frontend UI, backend API, PostgreSQL persistence, Zod validation, RBAC/tenant authorization, and automated tests all pass. Never claim tests passed without running them.
+**Core Rule**: No `P0` or `P1` requirement is complete until its UI, API, PostgreSQL persistence, Zod validation, RBAC/tenant isolation, and automated tests pass. Never report tests as passing without executing them.
 
 ---
 
-## 1. Test Pyramid & Tooling
+## 1. Test Categories, Scenarios & Measurable Acceptance Criteria
 
-| Test Layer | Tooling | Scope & Mandatory Cases |
-| --- | --- | --- |
-| **1. Unit Tests** | `Vitest` | Zod validators, INR/tax/balance calculations, case lifecycle transition guards, conflict-name matching, error formatters. |
-| **2. Integration & DB Tests** | `Vitest` + `Prisma` (test DB) | Transactions (intake conversion, payment reconciliation, hearing outcome), unique constraints, soft deletes, cascade/restrict rules. |
-| **3. API Tests** | `Vitest` + `Supertest` | Every `/api/v1/` endpoint: `200`/`201` happy paths + `400`/`422` validation errors + pagination/filtering/sorting. |
-| **4. Auth & Session Tests** | `Supertest` | Registration, login, invalid credentials, refresh rotation, reuse detection, logout revocation, suspended account rejection. |
-| **5. RBAC Authorization Tests** | `Supertest` | Positive & negative matrix across all 8 roles (`FIRM_OWNER` through `CLIENT_PORTAL`) on sensitive endpoints. |
-| **6. Tenant Isolation Tests** | `Supertest` | Org A user querying/mutating/downloading Org B's clients, cases, hearings, documents, invoices, or audit logs -> `404`/`403`. |
-| **7. File Upload & Document Security** | `Supertest` | Valid PDF/image upload, oversized rejection (`413`), disallowed MIME rejection (`415`), private download auth, `document_access_logs` entry. |
-| **8. Workflow & Hearing Tests** | `Supertest` | Intake -> conflict check -> atomic conversion; hearing conflict detection; hearing outcome updating `cases.nextHearingDate`. |
-| **9. Billing Calculation Tests** | `Vitest` + `Supertest` | Line-item totals, GST calculation, partial payments, overpayment rejection, refund adjustment, status transitions. |
-| **10. Notification & Job Tests** | `Vitest` | BullMQ job payload enqueueing (mocked Redis or integration Redis), retry logic, notification read/unread state. |
-| **11. Security Tests** | `Supertest` + `Playwright` | Rate limiting, XSS escaping in notes, SQLi fuzzing in search/sort, HMAC webhook signature rejection, immutable audit logs. |
-| **12. End-to-End (E2E) Tests** | `Playwright` | Critical browser flows: Firm Sign-up -> Create Client -> Create Case -> Schedule Hearing -> Upload Document -> Generate Invoice. |
-
----
-
-## 2. CI Quality Gate (`.github/workflows/`)
-
-Every pull request into `develop` / `main` must pass:
-1. `pnpm -r typecheck` (`tsc --noEmit`)
-2. `pnpm -r lint` (`eslint`)
-3. `pnpm --filter backend test` (Vitest + Supertest against test Postgres)
-4. `pnpm --filter frontend test` & `pnpm -r build`
-5. `npx prisma migrate status` / schema validation
-6. Playwright E2E smoke suite (Phase 13)
+| Category | Tooling | Mandatory Scenarios & Negative Tests | Measurable Acceptance Criteria |
+| --- | --- | --- | --- |
+| **1. Unit Tests** | `Vitest` | Zod schemas, INR/GST decimal math, case lifecycle transitions, hearing overlap helper, SSRF URL validator | 100% pass on business-rule & validator suites |
+| **2. Integration & DB Tests** | `Vitest` + `Prisma` (Test PG) | `$transaction` rollbacks (intake convert, payment, hearing outcome), composite tenant FKs, soft-delete filters | Cross-org FK insert rejected by PG; rollback leaves zero partial rows |
+| **3. API Tests** | `Vitest` + `Supertest` | Every `/api/v1/` endpoint: `200`/`201` happy paths, `400`/`422` validation details, pagination, sort allowlists | Uniform `{ success, data/error }` envelope; zero stack traces in responses |
+| **4. Tenant Isolation Tests** | `Supertest` | Org A user accesses Org B's client/case/hearing/document/invoice ID; Org A global search & CSV export | **100% of cross-tenant direct-ID requests return `404` or `403`**; 0 leaked rows |
+| **5. RBAC & IDOR Tests** | `Supertest` | Positive & negative matrix across all 14 roles (`ORG_OWNER` down to `CLIENT_PORTAL_USER`) | Every unauthorized role/endpoint pair returns `403`; privilege-escalation fields ignored |
+| **6. Document AuthZ Tests** | `Supertest` | Valid PDF upload, `.exe` (`415`), oversize (`413`), unauth download (`401`), cross-org (`404`), non-client-visible portal (`403`) | Private vault never exposes static URLs; valid download creates `DocumentAccessLog` |
+| **7. Auth & Session Tests** | `Supertest` | Register, login, wrong password (`401`), email verify, password reset revokes all sessions, refresh rotation & reuse family revocation | Reused refresh token returns `401` and invalidates entire `tokenFamilyId` |
+| **8. Financial Transaction Tests** | `Vitest` + `Supertest` | Hourly/fixed/retainer items, GST calculation, partial payment, overpayment (`422`), duplicate `Idempotency-Key`, refund cap | `paidAmount` matches sum of payments; negative/over-limit mutations rejected |
+| **9. Hearing Conflict Tests** | `Supertest` | Overlapping advocate slot, overlapping courtroom slot, cancelled hearing excluded from conflict | `GET /hearings/conflicts` detects 100% of active overlaps within org |
+| **10. Background Job Tests** | `Vitest` | Hearing/deadline reminder enqueue with `organizationId`, retry backoff, graceful fallback when Redis disabled | Jobs reject missing `organizationId`; retryable errors requeue cleanly |
+| **11. Frontend Component Tests** | `Vitest` + Testing Library | Forms (Zod errors), loading/empty/error states, role-aware navigation, dark/light toggle | All critical feature components render & validate without console errors |
+| **12. End-to-End (E2E) Tests** | `Playwright` | Firm Register -> Create Client -> Create Case & Parties -> Schedule Hearing -> Upload Doc -> Kanban Task -> Billing | Full browser flows pass against live test API + PostgreSQL |
+| **13. Security & Audit Tests** | `Supertest` + DB | Rate limit (`429`), XSS escaping in notes, SQLi fuzzing in search, DB `UPDATE`/`DELETE` on `audit_logs` | PG triggers reject `UPDATE`/`DELETE` on `audit_logs`; 0 high-severity leaks |
+| **14. Regression Tests** | GitHub Actions CI | Run `typecheck`, `lint`, `test`, `build`, `prisma migrate status` on every PR | Zero regressions permitted on `develop` or `main` |

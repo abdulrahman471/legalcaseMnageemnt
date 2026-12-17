@@ -1,183 +1,179 @@
 # Database Schema Design — LEXFLOW
 
-> **Status**: Normalized Relational Architecture Blueprint (PostgreSQL 17 + Prisma ORM). No production migrations are generated during this audit phase.
+**Stage**: Stage 1 Technical Foundation (Implementation-Ready PostgreSQL + Prisma Design)  
+**Target DBMS**: PostgreSQL 17 + Prisma ORM *(no migrations generated in this stage)*
 
 ---
 
-## 1. Multi-Tenant & Integrity Rules
+## 1. Core Database & Integrity Rules
 
-1. **Primary Keys**: UUID (`@id @default(uuid())`) across all entities to prevent sequential ID enumeration across tenants.
-2. **Organization Ownership**: Every tenant-owned table has `organizationId` (FK -> `organizations.id`) and leading composite indexes `(organizationId, ...)` for fast tenant-scoped queries.
-3. **Soft Deletion**: Legal entities (`organizations`, `clients`, `cases`, `documents`, `invoices`) include `deletedAt DateTime?` so litigation history and audit references remain intact.
-4. **Transactions**: Multi-table workflows (`registerFirm`, `convertIntakeToCase`, `recordHearingOutcome`, `recordPayment`, `approveDocumentVersion`) execute inside `prisma.$transaction`.
-
----
-
-## 2. Complete Entity Specification (42 Entities)
-
-| Entity | PK | Foreign Keys | Key Columns | Unique Constraints & Key Indexes | Org Scope & Soft Delete |
-| --- | --- | --- | --- | --- | --- |
-| `organizations` | `id` | — | `name`, `slug`, `brandingJson`, `jurisdictionDefault`, `subscriptionTier`, `retentionDays`, `isActive` | Unique(`slug`); Index(`isActive`) | Root tenant; `deletedAt` |
-| `organization_branches` | `id` | `organizationId` | `name`, `code`, `city`, `state`, `address`, `isPrimary` | Unique(`organizationId`, `code`) | Org-owned; `deletedAt` |
-| `users` | `id` | — | `email`, `passwordHash`, `fullName`, `phone`, `emailVerifiedAt`, `twoFactorEnabled`, `twoFactorSecretEnc`, `lastLoginAt`, `isSuspended` | Unique(`email`) | Global identity; `deletedAt` |
-| `user_sessions` | `id` | `userId`, `organizationId?` | `refreshTokenHash`, `ipAddress`, `userAgent`, `expiresAt`, `revokedAt` | Unique(`refreshTokenHash`); Index(`userId`, `revokedAt`) | Auth session; hard expire/revoke |
-| `login_history` | `id` | `userId`, `organizationId?` | `status` (`SUCCESS`/`FAILED`), `ipAddress`, `userAgent`, `failureReason`, `createdAt` | Index(`userId`, `createdAt`) | Append-only |
-| `roles` | `id` | `organizationId` | `key`, `name`, `description`, `isSystem` | Unique(`organizationId`, `key`) | Org-owned |
-| `permissions` | `id` | — | `key` (e.g. `cases:write`), `module`, `description` | Unique(`key`) | Global catalog |
-| `role_permissions` | `id` | `roleId`, `permissionId` | `createdAt` | Unique(`roleId`, `permissionId`) | Join table |
-| `organization_members` | `id` | `organizationId`, `userId`, `roleId`, `branchId?` | `status` (`INVITED`/`ACTIVE`/`SUSPENDED`), `inviteTokenHash`, `inviteExpiresAt`, `joinedAt` | Unique(`organizationId`, `userId`); Index(`organizationId`, `status`) | Org-owned |
-| `lawyers` | `id` | `organizationId`, `userId` | `barEnrollmentNo`, `barCouncilState`, `qualifications`, `practiceAreas[]`, `availabilityStatus`, `maxActiveCases` | Unique(`organizationId`, `userId`); Unique(`organizationId`, `barEnrollmentNo`) | Org-owned; `deletedAt` |
-| `staff_profiles` | `id` | `organizationId`, `userId` | `designation`, `department`, `reportingToUserId` | Unique(`organizationId`, `userId`) | Org-owned; `deletedAt` |
-| `clients` | `id` | `organizationId`, `portalUserId?` | `clientType` (`INDIVIDUAL`/`CORPORATE`), `name`, `email`, `phone`, `panMasked`, `gstin`, `verificationStatus`, `consentRecordedAt`, `status` | Index(`organizationId`, `name`); Index(`organizationId`, `status`) | Org-owned; `deletedAt` |
-| `client_contacts` | `id` | `organizationId`, `clientId` | `name`, `designation`, `email`, `phone`, `isPrimary` | Index(`organizationId`, `clientId`) | Org-owned |
-| `client_intakes` | `id` | `organizationId`, `assignedToId?`, `convertedClientId?`, `convertedCaseId?` | `source` (`PUBLIC_FORM`/`INTERNAL`/`WEBHOOK`), `applicantName`, `email`, `phone`, `matterSummary`, `opposingPartyName`, `payloadJson`, `status` | Index(`organizationId`, `status`, `createdAt`) | Org-owned |
-| `contact_blacklist` | `id` | `organizationId`, `createdById` | `email`, `phone`, `reason`, `isActive` | Index(`organizationId`, `email`); Index(`organizationId`, `phone`) | Org-owned |
-| `conflict_checks` | `id` | `organizationId`, `intakeId?`, `caseId?`, `checkedById`, `decidedById?` | `queryName`, `matchedEntitiesJson`, `result` (`CLEAR`/`POTENTIAL_CONFLICT`/`CONFIRMED`), `decisionNotes`, `decidedAt` | Index(`organizationId`, `result`) | Org-owned; immutable record |
-| `courts` | `id` | `organizationId?` | `name`, `courtType` (`SUPREME`/`HIGH`/`DISTRICT`/`TRIBUNAL`/`ARBITRATION`), `jurisdiction`, `state`, `isGlobal` | Index(`organizationId`, `courtType`) | Global or Org-owned |
-| `court_locations` | `id` | `courtId` | `benchName`, `city`, `address`, `courtComplex` | Index(`courtId`) | Linked to Court |
-| `judges` | `id` | `organizationId`, `courtId?` | `name`, `designation`, `coramNotes` | Index(`organizationId`, `courtId`) | Org-owned |
-| `cases` | `id` | `organizationId`, `branchId?`, `primaryClientId`, `courtId?`, `courtLocationId?`, `parentCaseId?` | `caseRef`, `courtCaseNumber`, `cnrNumber`, `title`, `description`, `category`, `caseType`, `jurisdiction`, `lifecycleConfigKey`, `stage`, `status`, `priority`, `outcome`, `filingDate`, `nextHearingDate`, `closedAt` | Unique(`organizationId`, `caseRef`); Index(`organizationId`, `status`, `priority`); Index(`organizationId`, `cnrNumber`) | Org-owned; `deletedAt` |
-| `case_parties` | `id` | `organizationId`, `caseId`, `clientId?` | `partyRole` (`PETITIONER`/`RESPONDENT`/`APPELLANT`/`OPPOSING_PARTY`/`OPPOSING_COUNSEL`), `name`, `contactInfo`, `counselName` | Index(`organizationId`, `caseId`); Index(`organizationId`, `name`) | Org-owned |
-| `case_lawyers` | `id` | `organizationId`, `caseId`, `lawyerId` | `assignmentRole` (`LEAD`/`ASSOCIATE`/`ASSISTING`), `assignedAt`, `unassignedAt` | Index(`organizationId`, `caseId`, `lawyerId`) | Org-owned |
-| `case_events` | `id` | `organizationId`, `caseId`, `actorId?` | `eventType`, `title`, `metadataJson`, `occurredAt` | Index(`organizationId`, `caseId`, `occurredAt`) | Org-owned; append-only |
-| `case_notes` | `id` | `organizationId`, `caseId`, `authorId`, `parentNoteId?` | `body`, `isClientVisible`, `mentionsJson` | Index(`organizationId`, `caseId`, `createdAt`) | Org-owned; `deletedAt` |
-| `hearings` | `id` | `organizationId`, `caseId`, `courtId?`, `courtLocationId?`, `judgeId?`, `assignedLawyerId?` | `hearingDate`, `hearingType`, `purpose`, `courtroom`, `causeListItemNo`, `status`, `rescheduledFromId?` | Index(`organizationId`, `hearingDate`); Index(`organizationId`, `assignedLawyerId`, `hearingDate`) | Org-owned; `deletedAt` |
-| `hearing_outcomes` | `id` | `organizationId`, `hearingId`, `recordedById` | `outcomeSummary`, `adjournmentReason`, `orderSummary`, `nextHearingDate`, `appearanceMarked` | Unique(`hearingId`) | Org-owned |
-| `deadlines` | `id` | `organizationId`, `caseId`, `assignedToId` | `title`, `deadlineType` (`FILING`/`LIMITATION`/`APPEAL`/`COMPLIANCE`), `dueDate`, `status`, `verifiedByAdvocate`, `reminderOffsetsJson` | Index(`organizationId`, `dueDate`, `status`) | Org-owned |
-| `documents` | `id` | `organizationId`, `caseId?`, `clientId?`, `hearingId?`, `uploadedById` | `title`, `category`, `approvalStatus` (`DRAFT`/`IN_REVIEW`/`APPROVED`/`REJECTED`), `isClientVisible`, `retentionUntil`, `currentVersion` | Index(`organizationId`, `caseId`, `category`) | Org-owned; `deletedAt` |
-| `document_versions` | `id` | `organizationId`, `documentId`, `uploadedById`, `approvedById?` | `versionNumber`, `storageProvider`, `storageKey`, `originalFilename`, `mimeType`, `sizeBytes`, `sha256Checksum`, `ocrStatus`, `extractedText` | Unique(`documentId`, `versionNumber`) | Org-owned |
-| `document_access_logs` | `id` | `organizationId`, `documentId`, `userId` | `action` (`PREVIEW`/`DOWNLOAD`), `ipAddress`, `createdAt` | Index(`organizationId`, `documentId`, `createdAt`) | Append-only |
-| `workflow_templates` | `id` | `organizationId` | `name`, `caseCategory`, `stepsJson`, `isActive` | Unique(`organizationId`, `name`) | Org-owned |
-| `tasks` | `id` | `organizationId`, `caseId?`, `assigneeId?`, `createdById`, `dependsOnTaskId?`, `workflowTemplateId?` | `title`, `description`, `status` (`TODO`/`IN_PROGRESS`/`IN_REVIEW`/`DONE`), `priority`, `dueDate`, `recurrenceRule`, `boardOrder` | Index(`organizationId`, `status`, `dueDate`); Index(`organizationId`, `assigneeId`) | Org-owned; `deletedAt` |
-| `task_comments` | `id` | `organizationId`, `taskId`, `authorId` | `body` | Index(`organizationId`, `taskId`, `createdAt`) | Org-owned |
-| `fee_agreements` | `id` | `organizationId`, `clientId`, `caseId?` | `billingModel` (`HOURLY`/`FIXED`/`RETAINER`), `retainerAmount`, `hourlyRate`, `currency` (`INR`), `termsSummary`, `isActive` | Index(`organizationId`, `clientId`) | Org-owned |
-| `invoices` | `id` | `organizationId`, `clientId`, `caseId?`, `feeAgreementId?`, `approvedById?` | `invoiceNumber`, `issueDate`, `dueDate`, `subtotal`, `taxConfigJson`, `taxAmount`, `totalAmount`, `paidAmount`, `status` (`DRAFT`/`ISSUED`/`PARTIALLY_PAID`/`PAID`/`OVERDUE`/`VOID`) | Unique(`organizationId`, `invoiceNumber`); Index(`organizationId`, `status`, `dueDate`) | Org-owned; `deletedAt` |
-| `invoice_items` | `id` | `invoiceId`, `expenseId?` | `description`, `itemType` (`FEE`/`EXPENSE`/`TAX`), `quantity`, `unitPrice`, `amount` | Index(`invoiceId`) | Child of Invoice |
-| `payments` | `id` | `organizationId`, `invoiceId`, `recordedById` | `amount`, `method` (`BANK_TRANSFER`/`UPI`/`CHEQUE`/`CASH`/`GATEWAY`), `referenceNo`, `paidAt`, `isRefund`, `notes` | Index(`organizationId`, `invoiceId`) | Org-owned |
-| `expenses` | `id` | `organizationId`, `caseId`, `incurredById` | `category` (`COURT_FEE`/`STAMP_DUTY`/`TRAVEL`/`COPYING`), `description`, `amount`, `incurredAt`, `isBillable`, `isBilled` | Index(`organizationId`, `caseId`) | Org-owned |
-| `notifications` | `id` | `organizationId`, `userId` | `type`, `channel`, `title`, `body`, `payloadJson`, `readAt` | Index(`organizationId`, `userId`, `readAt`) | Org-owned |
-| `notification_preferences` | `id` | `organizationId`, `userId` | `eventType`, `inAppEnabled`, `emailEnabled`, `smsEnabled` | Unique(`organizationId`, `userId`, `eventType`) | Org-owned |
-| `integrations` | `id` | `organizationId` | `provider` (`SMTP`/`MS_GRAPH`/`SHAREPOINT`/`SLACK`/`TWILIO`), `isEnabled`, `configEncrypted`, `lastCheckedAt`, `status` | Unique(`organizationId`, `provider`) | Org-owned |
-| `webhook_events` | `id` | `organizationId?` | `provider`, `direction` (`INBOUND`/`OUTBOUND`), `idempotencyKey`, `signatureValid`, `payloadJson`, `status`, `retryCount`, `errorMessage` | Unique(`provider`, `idempotencyKey`); Index(`organizationId`, `status`) | Org-scoped |
-| `audit_logs` | `id` | `organizationId`, `actorUserId?` | `action`, `resourceType`, `resourceId`, `beforeJson`, `afterJson`, `ipAddress`, `userAgent`, `createdAt` | Index(`organizationId`, `createdAt`); Index(`organizationId`, `resourceType`, `resourceId`) | **Immutable (Append-only)** |
-
-*(Plus `legal_research_notes` & `legal_templates` in Level 3 for Knowledge Management.)*
+1. **UUID Primary Keys**: All tables use `UUID` (`@id @default(uuid())`) to prevent cross-tenant sequential ID enumeration.
+2. **Organization Ownership**: Every tenant-owned entity carries `organizationId` directly (for fast indexed filtering and optional PG RLS) and/or enforces composite tenant-aware foreign keys `(organizationId, parentId)` -> `(organizationId, id)` to prevent cross-organization FK linking.
+3. **Tenant-Scoped Uniqueness**: Business identifiers (`caseRef`, `invoiceNumber`, `barEnrollmentNo`, `role.key`, `branch.code`) are unique per `organizationId` (`@@unique([organizationId, ...])`).
+4. **Timestamps & Soft Deletion**: All entities include `createdAt` and `updatedAt`. Soft deletion (`deletedAt DateTime?`) is applied only where legal/financial audit history must remain intact (`Organization`, `Branch`, `User`, `Client`, `LawyerProfile`, `Case`, `Hearing`, `Document`, `Task`, `CaseNote`, `Invoice`). Join/log tables (`RolePermission`, `AuditLog`, `DocumentAccessLog`, `CaseEvent`, `Payment`, `Refund`) are never soft-deleted.
+5. **Financial Precision & Currency**: All monetary columns use `Decimal(14, 2)` (`NUMERIC(14,2)`), **never** floating-point (`Float`/`DOUBLE`). `currency` is stored explicitly (`VarChar(3)`, default `'INR'`).
+6. **Invoice Numbering, GST & Reconciliation**: `OrganizationBillingSettings` stores per-org `invoicePrefix`, `nextInvoiceSeq`, and configurable GST (`gstin`, `defaultTaxRate`, `sacCode`, `isGstEnabled`). Invoices transition `DRAFT -> ISSUED -> PARTIALLY_PAID -> PAID` (or `OVERDUE` / `VOID`). Payments and `Refund`s execute inside `prisma.$transaction`, enforcing `paidAmount <= totalAmount` and `refundAmount <= paidAmount`.
+7. **Hearing Conflicts & Courts**: `Courtroom` is a distinct entity linked to `CourtLocation`/`Court`. Hearing scheduling queries overlapping `(organizationId, assignedLawyerId, startAt..endAt)` and `(organizationId, courtroomId, startAt..endAt)` windows where `status != 'CANCELLED'`.
+8. **Deadlines vs. Tasks**: `LegalDeadline` is distinct from `Task`, modeling statutory/limitation/filing/appeal deadlines with `verifiedByAdvocate` (`Boolean`, default `false`) and `DeadlineReminder`s. LEXFLOW never auto-computes binding limitation dates without advocate verification.
 
 ---
 
-## 3. Conceptual ER Diagram
+## 2. Complete Entity Inventory by Domain
+
+### A. Authentication & Users
+| Entity | Purpose | PK / Key Fields & PG Types | Relationships & Tenant Scope | Constraints, Indexes & Release |
+| --- | --- | --- | --- | --- |
+| `User` | Global user identity | `id UUID`, `email String`, `passwordHash String`, `fullName String`, `phone String?`, `emailVerifiedAt DateTime?`, `isSuspended Boolean`, `lastLoginAt DateTime?`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | 1:N `OrganizationMembership`, `UserSession`, `EmailVerificationToken`, `PasswordResetToken`, 1:1 `UserTwoFactorAuth` | `Unique(email)`; Global identity; **R1** |
+| `UserSession` | Active refresh sessions & revocation | `id UUID`, `userId UUID`, `organizationId UUID?`, `refreshTokenHash String`, `tokenFamilyId UUID`, `ipAddress String?`, `userAgent String?`, `expiresAt DateTime`, `revokedAt DateTime?`, `createdAt` | FK `userId -> User` | `Unique(refreshTokenHash)`; `Index(userId, revokedAt)`; `Index(tokenFamilyId)`; **R1** |
+| `EmailVerificationToken` | Single-use email verification | `id UUID`, `userId UUID`, `tokenHash String`, `expiresAt DateTime`, `usedAt DateTime?`, `createdAt` | FK `userId -> User` | `Unique(tokenHash)`; `Index(userId)`; **R1** |
+| `PasswordResetToken` | Single-use password reset | `id UUID`, `userId UUID`, `tokenHash String`, `expiresAt DateTime`, `usedAt DateTime?`, `createdAt` | FK `userId -> User` | `Unique(tokenHash)`; `Index(userId)`; **R1** |
+| `UserTwoFactorAuth` | Optional TOTP MFA | `id UUID`, `userId UUID`, `secretEncrypted String`, `recoveryCodesHashJson Json`, `isEnabled Boolean`, `verifiedAt DateTime?`, `updatedAt` | 1:1 FK `userId -> User` | `Unique(userId)`; **R2** |
+
+### B. Organizations & Permissions
+| Entity | Purpose | PK / Key Fields & PG Types | Relationships & Tenant Scope | Constraints, Indexes & Release |
+| --- | --- | --- | --- | --- |
+| `Organization` | Law firm / tenant root | `id UUID`, `name String`, `slug String`, `jurisdictionDefault String @default("IN")`, `brandingJson Json?`, `subscriptionTier String @default("FREE")`, `retentionDays Int @default(2555)`, `isActive Boolean`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | Root for all tenant entities | `Unique(slug)`; `Index(isActive)`; **R1** |
+| `Branch` | Multi-office / firm branch | `id UUID`, `organizationId UUID`, `name String`, `code String`, `city String`, `state String`, `address String?`, `isPrimary Boolean`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | FK `organizationId -> Organization` | `Unique(organizationId, code)`; **R3** |
+| `Role` | Org-scoped RBAC role | `id UUID`, `organizationId UUID`, `key String`, `name String`, `description String?`, `isSystem Boolean`, `createdAt`, `updatedAt` | FK `organizationId -> Organization`; 1:N `RolePermission`, `OrganizationMembership` | `Unique(organizationId, key)`; **R1** |
+| `Permission` | Global granular permission catalog | `id UUID`, `key String`, `module String`, `description String` | 1:N `RolePermission` | `Unique(key)`; Global catalog; **R1** |
+| `RolePermission` | Role-to-Permission mapping | `roleId UUID`, `permissionId UUID`, `createdAt` | Composite PK `(roleId, permissionId)` | Cascading delete on role; **R1** |
+| `OrganizationMembership` | User membership & role in org | `id UUID`, `organizationId UUID`, `userId UUID`, `roleId UUID`, `branchId UUID?`, `status MembershipStatus`, `inviteTokenHash String?`, `inviteExpiresAt DateTime?`, `joinedAt DateTime?`, `createdAt`, `updatedAt` | FK `organizationId`, `userId`, `roleId`, `branchId?` | `Unique(organizationId, userId)`; `Index(organizationId, status)`; **R1** |
+
+### C. Legal Practice
+| Entity | Purpose | PK / Key Fields & PG Types | Relationships & Tenant Scope | Constraints, Indexes & Release |
+| --- | --- | --- | --- | --- |
+| `Client` | Individual or corporate client | `id UUID`, `organizationId UUID`, `portalUserId UUID?`, `clientType ClientType`, `name String`, `email String?`, `phone String?`, `address String?`, `panMasked String?`, `gstin String?`, `verificationStatus String`, `consentRecordedAt DateTime?`, `status String`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | FK `organizationId`, `portalUserId -> User?`; 1:N `ClientContact`, `Case`, `Invoice` | `Index(organizationId, name)`; `Index(organizationId, status)`; **R1** |
+| `ClientContact` | Secondary/corporate contacts | `id UUID`, `organizationId UUID`, `clientId UUID`, `name String`, `designation String?`, `email String?`, `phone String?`, `isPrimary Boolean`, `createdAt`, `updatedAt` | Composite FK `(organizationId, clientId) -> Client` | `Index(organizationId, clientId)`; **R1** |
+| `LawyerProfile` | Advocate profile & bar metadata | `id UUID`, `organizationId UUID`, `userId UUID`, `barEnrollmentNo String?`, `barCouncilState String?`, `qualifications String?`, `practiceAreas String[]`, `availabilityStatus String`, `maxActiveCases Int?`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | FK `organizationId`, `userId` | `Unique(organizationId, userId)`; `Unique(organizationId, barEnrollmentNo)`; **R1** |
+| `StaffProfile` | Non-lawyer firm staff profile | `id UUID`, `organizationId UUID`, `userId UUID`, `designation String`, `department String?`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | FK `organizationId`, `userId` | `Unique(organizationId, userId)`; **R1** |
+| `Case` | Central legal matter | `id UUID`, `organizationId UUID`, `branchId UUID?`, `primaryClientId UUID`, `courtId UUID?`, `courtLocationId UUID?`, `caseRef String`, `courtCaseNumber String?`, `filingNumber String?`, `cnrNumber String?`, `title String`, `description String?`, `category CaseCategory`, `caseType String`, `jurisdiction String`, `lifecycleConfigKey String`, `stage String`, `status CaseStatus`, `priority Priority`, `outcome CaseOutcome?`, `filingDate DateTime?`, `nextHearingDate DateTime?`, `closedAt DateTime?`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | Composite FKs `(organizationId, primaryClientId)`, `(organizationId, branchId?)`; 1:N `CaseParty`, `Hearing`, `Document`, `Task`, `CaseNote`, `CaseEvent`, `LegalDeadline` | `Unique(organizationId, caseRef)`; `Index(organizationId, status, priority)`; `Index(organizationId, cnrNumber)`; **R1** |
+| `CaseParty` | Petitioners, Respondents, Opposing Counsel | `id UUID`, `organizationId UUID`, `caseId UUID`, `clientId UUID?`, `partyRole PartyRole`, `name String`, `counselName String?`, `contactInfo String?`, `createdAt`, `updatedAt` | Composite FK `(organizationId, caseId)` | `Index(organizationId, caseId)`; `Index(organizationId, name)` (for conflict search); **R1** |
+| `CaseLawyer` | Assigned advocates on a case | `id UUID`, `organizationId UUID`, `caseId UUID`, `lawyerId UUID`, `assignmentRole AssignmentRole`, `assignedAt DateTime`, `unassignedAt DateTime?` | Composite FKs `(organizationId, caseId)`, `(organizationId, lawyerId)` | `Index(organizationId, caseId, lawyerId)`; **R1** |
+| `CaseNote` | Threaded internal/client-visible notes | `id UUID`, `organizationId UUID`, `caseId UUID`, `authorId UUID`, `parentNoteId UUID?`, `body String`, `isClientVisible Boolean @default(false)`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | Composite FK `(organizationId, caseId)`; self-FK `parentNoteId` | `Index(organizationId, caseId, createdAt)`; **R1** |
+| `CaseEvent` | Chronological matter timeline | `id UUID`, `organizationId UUID`, `caseId UUID`, `actorId UUID?`, `eventType String`, `title String`, `metadataJson Json?`, `occurredAt DateTime @default(now())` | Composite FK `(organizationId, caseId)` | `Index(organizationId, caseId, occurredAt)`; Append-only; **R1** |
+
+### D. Indian Courts & Hearings
+| Entity | Purpose | PK / Key Fields & PG Types | Relationships & Tenant Scope | Constraints, Indexes & Release |
+| --- | --- | --- | --- | --- |
+| `CourtType` | Configurable court hierarchy lookup | `id UUID`, `code String` (`SUPREME`, `HIGH`, `DISTRICT`, `SUBORDINATE`, `TRIBUNAL`, `ARBITRATION`), `name String`, `sortOrder Int` | 1:N `Court` | `Unique(code)`; Global seeded; **R1** |
+| `Court` | Court directory | `id UUID`, `organizationId UUID?`, `courtTypeId UUID`, `name String`, `state String?`, `jurisdiction String?`, `isGlobal Boolean @default(false)`, `createdAt`, `updatedAt` | FK `courtTypeId -> CourtType`, `organizationId?` | `Index(organizationId, courtTypeId)`; **R1** |
+| `CourtLocation` | Court complex / bench | `id UUID`, `organizationId UUID?`, `courtId UUID`, `benchName String`, `city String`, `complexName String?`, `address String?` | FK `courtId -> Court` | `Index(courtId)`; **R1** |
+| `Courtroom` | Distinct courtroom / hall | `id UUID`, `organizationId UUID?`, `courtLocationId UUID`, `roomNumber String`, `floor String?`, `notes String?` | FK `courtLocationId -> CourtLocation` | `Unique(courtLocationId, roomNumber)`; **R1** |
+| `CourtCaseReference` | External/court ref numbers per matter | `id UUID`, `organizationId UUID`, `caseId UUID`, `courtId UUID`, `referenceType String` (`CNR`/`FILING`/`REG`/`APPEAL`), `referenceNumber String`, `createdAt` | Composite FK `(organizationId, caseId)` | `Unique(organizationId, referenceType, referenceNumber)`; **R1** |
+| `Hearing` | Scheduled court appearances | `id UUID`, `organizationId UUID`, `caseId UUID`, `courtId UUID?`, `courtLocationId UUID?`, `courtroomId UUID?`, `assignedLawyerId UUID?`, `startAt DateTime`, `endAt DateTime?`, `hearingType HearingType`, `purpose String?`, `causeListItemNo String?`, `judgeName String?`, `status HearingStatus`, `outcomeSummary String?`, `adjournmentReason String?`, `orderSummary String?`, `nextHearingDate DateTime?`, `rescheduledFromId UUID?`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | Composite FK `(organizationId, caseId)`; FKs `courtId?`, `courtroomId?`, `assignedLawyerId?` | `Index(organizationId, startAt)`; `Index(organizationId, assignedLawyerId, startAt)`; `Index(organizationId, courtroomId, startAt)`; **R1** |
+| `HearingParticipant` | Advocates/parties attending a hearing | `id UUID`, `organizationId UUID`, `hearingId UUID`, `userId UUID?`, `casePartyId UUID?`, `role String`, `attended Boolean @default(false)` | Composite FK `(organizationId, hearingId)` | `Index(organizationId, hearingId)`; **R1** |
+| `HearingDocument` | Documents linked to a hearing | `id UUID`, `organizationId UUID`, `hearingId UUID`, `documentId UUID`, `createdAt` | Composite FKs `(organizationId, hearingId)`, `(organizationId, documentId)` | `Unique(hearingId, documentId)`; **R1** |
+
+### E. Documents
+| Entity | Purpose | PK / Key Fields & PG Types | Relationships & Tenant Scope | Constraints, Indexes & Release |
+| --- | --- | --- | --- | --- |
+| `Document` | Logical confidential document | `id UUID`, `organizationId UUID`, `caseId UUID?`, `clientId UUID?`, `uploadedById UUID`, `title String`, `category DocumentCategory`, `visibility DocumentVisibility` (`PRIVATE`/`TEAM`/`CLIENT_VISIBLE`/`RESTRICTED`), `approvalStatus ApprovalStatus`, `currentVersion Int @default(1)`, `retentionUntil DateTime?`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | Composite FK `(organizationId, caseId?)`; 1:N `DocumentVersion`, `DocumentApproval`, `DocumentAccessLog` | `Index(organizationId, caseId, category)`; **R1** |
+| `DocumentVersion` | Immutable binary file revisions | `id UUID`, `organizationId UUID`, `documentId UUID`, `uploadedById UUID`, `versionNumber Int`, `storageProvider String`, `storageKey String`, `originalFilename String`, `mimeType String`, `sizeBytes BigInt`, `sha256Checksum String`, `createdAt` | Composite FK `(organizationId, documentId)` | `Unique(documentId, versionNumber)`; `Unique(storageKey)`; **R1** (v1) / **R3** (multi-version) |
+| `DocumentApproval` | Partner review & approval records | `id UUID`, `organizationId UUID`, `documentId UUID`, `versionNumber Int`, `reviewerId UUID`, `decision ApprovalDecision`, `comments String?`, `decidedAt DateTime` | Composite FK `(organizationId, documentId)` | `Index(organizationId, documentId)`; **R3** |
+| `DocumentAccessLog` | Download & preview audit trail | `id UUID`, `organizationId UUID`, `documentId UUID`, `versionNumber Int`, `userId UUID`, `action String` (`PREVIEW`/`DOWNLOAD`), `ipAddress String?`, `createdAt` | Composite FK `(organizationId, documentId)` | `Index(organizationId, documentId, createdAt)`; Append-only; **R1** |
+
+### F. Tasks & Deadlines
+| Entity | Purpose | PK / Key Fields & PG Types | Relationships & Tenant Scope | Constraints, Indexes & Release |
+| --- | --- | --- | --- | --- |
+| `Task` | Actionable work item & Kanban card | `id UUID`, `organizationId UUID`, `caseId UUID?`, `assigneeId UUID?`, `createdById UUID`, `title String`, `description String?`, `status TaskStatus`, `priority Priority`, `dueDate DateTime?`, `recurrenceRule String?`, `boardOrder Int @default(0)`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | Composite FK `(organizationId, caseId?)`; 1:N `TaskDependency`, `TaskComment` | `Index(organizationId, status, dueDate)`; `Index(organizationId, assigneeId)`; **R1** (`recurrenceRule` **R2**) |
+| `TaskDependency` | Explicit task blocking graph | `id UUID`, `organizationId UUID`, `taskId UUID`, `dependsOnTaskId UUID`, `createdAt` | Composite FKs `(organizationId, taskId)`, `(organizationId, dependsOnTaskId)` | `Unique(taskId, dependsOnTaskId)`; Check `taskId != dependsOnTaskId`; **R1** |
+| `TaskComment` | Task discussion comments | `id UUID`, `organizationId UUID`, `taskId UUID`, `authorId UUID`, `body String`, `createdAt` | Composite FK `(organizationId, taskId)` | `Index(organizationId, taskId, createdAt)`; **R1** |
+| `LegalDeadline` | Statutory/limitation/filing deadline | `id UUID`, `organizationId UUID`, `caseId UUID`, `ownerId UUID`, `title String`, `deadlineType DeadlineType`, `dueDate DateTime`, `status DeadlineStatus`, `verifiedByAdvocate Boolean @default(false)`, `verifiedById UUID?`, `verifiedAt DateTime?`, `notes String?`, `createdAt`, `updatedAt` | Composite FK `(organizationId, caseId)`; 1:N `DeadlineReminder` | `Index(organizationId, dueDate, status)`; **R2** |
+| `DeadlineReminder` | Configurable reminder offsets | `id UUID`, `organizationId UUID`, `deadlineId UUID`, `offsetHours Int`, `channel String`, `scheduledFor DateTime`, `sentAt DateTime?` | Composite FK `(organizationId, deadlineId)` | `Index(organizationId, scheduledFor, sentAt)`; **R2** |
+
+### G. Intake, Conflicts & Notifications
+| Entity | Purpose | PK / Key Fields & PG Types | Relationships & Tenant Scope | Constraints, Indexes & Release |
+| --- | --- | --- | --- | --- |
+| `IntakeRequest` | Public/internal matter inquiry | `id UUID`, `organizationId UUID`, `assignedToId UUID?`, `convertedClientId UUID?`, `convertedCaseId UUID?`, `source String`, `applicantName String`, `email String?`, `phone String?`, `matterSummary String`, `opposingPartyName String?`, `payloadJson Json?`, `status IntakeStatus`, `createdAt`, `updatedAt` | FK `organizationId`; 1:N `ConflictCheck` | `Index(organizationId, status, createdAt)`; **R2** |
+| `ContactBlacklist` | Blocked abusive/spam contacts | `id UUID`, `organizationId UUID`, `createdById UUID`, `email String?`, `phone String?`, `reason String`, `isActive Boolean @default(true)`, `createdAt` | FK `organizationId` | `Index(organizationId, email)`; `Index(organizationId, phone)`; **R2** |
+| `ConflictCheck` | Conflict screening request & decision | `id UUID`, `organizationId UUID`, `intakeRequestId UUID?`, `caseId UUID?`, `checkedById UUID`, `decidedById UUID?`, `queryName String`, `status ConflictStatus`, `decisionNotes String?`, `decidedAt DateTime?`, `createdAt` | FK `organizationId`; 1:N `ConflictCheckResult` | `Index(organizationId, status)`; **R2** |
+| `ConflictCheckResult` | Matched entities found in check | `id UUID`, `organizationId UUID`, `conflictCheckId UUID`, `matchedEntityType String`, `matchedEntityId UUID`, `matchedName String`, `matchScore Decimal(5,2)?` | Composite FK `(organizationId, conflictCheckId)` | `Index(organizationId, conflictCheckId)`; **R2** |
+| `Notification` | User notifications | `id UUID`, `organizationId UUID`, `userId UUID`, `type String`, `title String`, `body String`, `payloadJson Json?`, `readAt DateTime?`, `createdAt` | FK `organizationId`, `userId`; 1:N `NotificationDelivery` | `Index(organizationId, userId, readAt)`; **R2** |
+| `NotificationPreference` | Per-user channel preferences | `id UUID`, `organizationId UUID`, `userId UUID`, `eventType String`, `inAppEnabled Boolean`, `emailEnabled Boolean` | FK `organizationId`, `userId` | `Unique(organizationId, userId, eventType)`; **R2** |
+| `NotificationDelivery` | Channel delivery & retry log | `id UUID`, `organizationId UUID`, `notificationId UUID`, `channel String`, `status String`, `attempts Int @default(0)`, `lastError String?`, `deliveredAt DateTime?` | Composite FK `(organizationId, notificationId)` | `Index(organizationId, status)`; **R2** |
+
+### H. Billing & Finance
+| Entity | Purpose | PK / Key Fields & PG Types | Relationships & Tenant Scope | Constraints, Indexes & Release |
+| --- | --- | --- | --- | --- |
+| `OrganizationBillingSettings` | Org-specific invoice & GST config | `id UUID`, `organizationId UUID`, `invoicePrefix String @default("INV")`, `nextInvoiceSeq Int @default(1)`, `currency String @default("INR")`, `gstin String?`, `isGstEnabled Boolean @default(false)`, `defaultGstRate Decimal(5,2) @default(18.00)`, `sacCode String?`, `updatedAt` | 1:1 FK `organizationId` | `Unique(organizationId)`; **R2** |
+| `FeeAgreement` | Retainer / hourly / fixed fee terms | `id UUID`, `organizationId UUID`, `clientId UUID`, `caseId UUID?`, `billingModel BillingModel`, `currency String @default("INR")`, `fixedAmount Decimal(14,2)?`, `hourlyRate Decimal(14,2)?`, `retainerAmount Decimal(14,2)?`, `termsSummary String?`, `isActive Boolean`, `createdAt`, `updatedAt` | Composite FK `(organizationId, clientId)` | `Index(organizationId, clientId)`; **R2** |
+| `Invoice` | Itemized INR client/case invoice | `id UUID`, `organizationId UUID`, `clientId UUID`, `caseId UUID?`, `feeAgreementId UUID?`, `invoiceNumber String`, `currency String @default("INR")`, `issueDate DateTime`, `dueDate DateTime`, `subtotal Decimal(14,2)`, `taxAmount Decimal(14,2)`, `totalAmount Decimal(14,2)`, `paidAmount Decimal(14,2) @default(0)`, `taxSnapshotJson Json?`, `status InvoiceStatus`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | Composite FK `(organizationId, clientId)`; 1:N `InvoiceItem`, `Payment`, `Refund` | `Unique(organizationId, invoiceNumber)`; `Index(organizationId, status, dueDate)`; **R2** |
+| `InvoiceItem` | Invoice fee/expense line items | `id UUID`, `organizationId UUID`, `invoiceId UUID`, `expenseId UUID?`, `description String`, `quantity Decimal(10,2)`, `unitPrice Decimal(14,2)`, `taxRate Decimal(5,2)`, `amount Decimal(14,2)` | Composite FK `(organizationId, invoiceId)` | `Index(organizationId, invoiceId)`; **R2** |
+| `Payment` | Partial or full invoice payment | `id UUID`, `organizationId UUID`, `invoiceId UUID`, `recordedById UUID`, `currency String @default("INR")`, `amount Decimal(14,2)`, `method PaymentMethod`, `referenceNo String?`, `idempotencyKey String?`, `paidAt DateTime`, `notes String?`, `createdAt` | Composite FK `(organizationId, invoiceId)` | `Unique(organizationId, idempotencyKey)`; `Index(organizationId, invoiceId)`; **R2** |
+| `Expense` | Billable/non-billable case expenses | `id UUID`, `organizationId UUID`, `caseId UUID`, `incurredById UUID`, `category String`, `description String`, `currency String @default("INR")`, `amount Decimal(14,2)`, `incurredAt DateTime`, `isBillable Boolean`, `isBilled Boolean @default(false)` | Composite FK `(organizationId, caseId)` | `Index(organizationId, caseId)`; **R2** |
+| `Refund` | Payment refund / credit adjustment | `id UUID`, `organizationId UUID`, `invoiceId UUID`, `paymentId UUID?`, `approvedById UUID`, `currency String @default("INR")`, `amount Decimal(14,2)`, `reason String`, `refundedAt DateTime`, `createdAt` | Composite FK `(organizationId, invoiceId)` | `Index(organizationId, invoiceId)`; **R2** |
+
+### I. Audit & Future Capabilities
+| Entity | Purpose | PK / Key Fields & PG Types | Relationships & Tenant Scope | Constraints, Indexes & Release |
+| --- | --- | --- | --- | --- |
+| `AuditLog` | Immutable compliance & security log | `id UUID`, `organizationId UUID`, `actorUserId UUID?`, `action String`, `resourceType String`, `resourceId UUID?`, `beforeJson Json?`, `afterJson Json?`, `requestId String?`, `ipAddress String?`, `userAgent String?`, `createdAt DateTime @default(now())` | FK `organizationId` | `Index(organizationId, createdAt)`; `Index(organizationId, resourceType, resourceId)`; **PG `BEFORE UPDATE`/`DELETE` triggers**; **R1** |
+| `ResearchMaterial` | Org legal templates & precedent notes | `id UUID`, `organizationId UUID`, `caseId UUID?`, `createdById UUID`, `materialType String` (`TEMPLATE`/`PRECEDENT`/`NOTE`), `title String`, `citation String?`, `tags String[]`, `content String`, `createdAt`, `updatedAt` | FK `organizationId` | `Index(organizationId, materialType)`; **R3** |
+| `AIProcessingJob` | Async OCR/RAG/summary tracking | `id UUID`, `organizationId UUID`, `documentId UUID?`, `requestedById UUID`, `jobType String`, `status String`, `outputJson Json?`, `humanReviewed Boolean @default(false)`, `createdAt`, `completedAt DateTime?` | FK `organizationId` | `Index(organizationId, status)`; **R3** |
+
+---
+
+## 3. Conceptual Entity-Relationship Diagram
 
 ```mermaid
 erDiagram
-    organizations ||--o{ organization_branches : "has"
-    organizations ||--o{ organization_members : "employs"
-    users ||--o{ organization_members : "belongs"
-    roles ||--o{ organization_members : "grants"
-    roles ||--o{ role_permissions : "maps"
-    permissions ||--o{ role_permissions : "defines"
+    Organization ||--o{ Branch : "operates"
+    Organization ||--o{ Role : "defines"
+    Role ||--o{ RolePermission : "grants"
+    Permission ||--o{ RolePermission : "maps"
+    Organization ||--o{ OrganizationMembership : "has"
+    User ||--o{ OrganizationMembership : "joins"
+    User ||--o{ UserSession : "sessions"
 
-    organizations ||--o{ clients : "manages"
-    clients ||--o{ client_contacts : "contacts"
-    organizations ||--o{ client_intakes : "receives"
-    client_intakes ||--o{ conflict_checks : "screens"
-    organizations ||--o{ contact_blacklist : "blocks"
+    Organization ||--o{ Client : "manages"
+    Client ||--o{ ClientContact : "contacts"
+    Organization ||--o{ LawyerProfile : "advocates"
+    Organization ||--o{ Case : "owns"
+    Client ||--o{ Case : "primary_client"
+    Case ||--o{ CaseParty : "parties"
+    Case ||--o{ CaseLawyer : "assigned"
+    Case ||--o{ CaseNote : "notes"
+    Case ||--o{ CaseEvent : "timeline"
 
-    users ||--o| lawyers : "advocate"
-    users ||--o| staff_profiles : "staff"
-    courts ||--o{ court_locations : "benches"
-    courts ||--o{ judges : "coram"
+    CourtType ||--o{ Court : "classifies"
+    Court ||--o{ CourtLocation : "benches"
+    CourtLocation ||--o{ Courtroom : "rooms"
+    Case ||--o{ Hearing : "hearings"
+    Courtroom ||--o{ Hearing : "hosts"
+    Hearing ||--o{ HearingParticipant : "attendees"
 
-    organizations ||--o{ cases : "owns"
-    clients ||--o{ cases : "primary_client"
-    courts ||--o{ cases : "forum"
-    cases ||--o{ case_parties : "parties"
-    cases ||--o{ case_lawyers : "team"
-    lawyers ||--o{ case_lawyers : "assigned"
-    cases ||--o{ case_events : "timeline"
-    cases ||--o{ case_notes : "notes"
-    cases ||--o{ hearings : "hearings"
-    hearings ||--o| hearing_outcomes : "outcome"
-    cases ||--o{ deadlines : "deadlines"
-    cases ||--o{ documents : "docs"
-    documents ||--o{ document_versions : "versions"
-    documents ||--o{ document_access_logs : "access"
-    cases ||--o{ tasks : "tasks"
-    tasks ||--o{ task_comments : "comments"
+    Case ||--o{ Document : "attaches"
+    Document ||--o{ DocumentVersion : "revisions"
+    Document ||--o{ DocumentApproval : "approvals"
+    Document ||--o{ DocumentAccessLog : "access_logs"
 
-    cases ||--o{ fee_agreements : "agreements"
-    cases ||--o{ expenses : "expenses"
-    cases ||--o{ invoices : "invoices"
-    invoices ||--o{ invoice_items : "lines"
-    invoices ||--o{ payments : "payments"
+    Case ||--o{ Task : "tracks"
+    Task ||--o{ TaskDependency : "depends_on"
+    Case ||--o{ LegalDeadline : "deadlines"
+    LegalDeadline ||--o{ DeadlineReminder : "reminders"
 
-    organizations ||--o{ integrations : "adapters"
-    organizations ||--o{ webhook_events : "webhooks"
-    organizations ||--o{ audit_logs : "audits"
-    users ||--o{ notifications : "alerts"
+    Organization ||--o{ IntakeRequest : "intakes"
+    IntakeRequest ||--o{ ConflictCheck : "screens"
+    ConflictCheck ||--o{ ConflictCheckResult : "matches"
+
+    Client ||--o{ FeeAgreement : "agreements"
+    Client ||--o{ Invoice : "billed"
+    Invoice ||--o{ InvoiceItem : "items"
+    Invoice ||--o{ Payment : "payments"
+    Invoice ||--o{ Refund : "refunds"
+    Case ||--o{ Expense : "expenses"
+    Organization ||--o{ AuditLog : "audits"
 ```
 
 ---
 
-## 4. Proposed Prisma Schema Design (Vertical Slice 1 Core Excerpt)
+## 4. Multi-Tenant DB Protection & Prisma Strategy
 
-```prisma
-// Proposed design for Phase 5 Vertical Slice 1 (not yet migrated)
-model Organization {
-  id                  String   @id @default(uuid())
-  name                String
-  slug                String   @unique
-  jurisdictionDefault String   @default("IN")
-  isActive            Boolean  @default(true)
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
-  deletedAt           DateTime?
-
-  members    OrganizationMember[]
-  roles      Role[]
-  clients    Client[]
-  cases      Case[]
-  auditLogs  AuditLog[]
-
-  @@map("organizations")
-}
-
-model User {
-  id               String    @id @default(uuid())
-  email            String    @unique
-  passwordHash     String
-  fullName         String
-  phone            String?
-  emailVerifiedAt  DateTime?
-  twoFactorEnabled Boolean   @default(false)
-  isSuspended      Boolean   @default(false)
-  lastLoginAt      DateTime?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
-  deletedAt        DateTime?
-
-  memberships OrganizationMember[]
-  sessions    UserSession[]
-
-  @@map("users")
-}
-
-model Client {
-  id                 String    @id @default(uuid())
-  organizationId     String
-  clientType         String    @default("INDIVIDUAL")
-  name               String
-  email              String?
-  phone              String?
-  verificationStatus String    @default("PENDING")
-  status             String    @default("ACTIVE")
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
-  deletedAt          DateTime?
-
-  organization Organization @relation(fields: [organizationId], references: [id])
-
-  @@index([organizationId, name])
-  @@index([organizationId, status])
-  @@map("clients")
-}
-```
+- **Defense in Depth**: Application-level filtering alone is insufficient. LEXFLOW combines:
+  1. **Composite Tenant Foreign Keys**: `(organizationId, childTargetId)` guarantees PostgreSQL rejects any cross-tenant FK insert/update at the DB engine level.
+  2. **Mandatory Repository Context**: Every repository method requires `organizationId` from `req.auth`.
+  3. **Optional PostgreSQL RLS (R2/R3)**: Inside `prisma.$transaction`, set `SET LOCAL app.tenant_id = '<orgId>'` (transaction-scoped so PgBouncer/connection pooling never leaks tenant state across requests).
+  4. **Background Workers & Super-Admin**: BullMQ payloads always carry `organizationId` and are validated before running queries. `SUPER_ADMIN` queries platform metadata only without tenant bypass on legal documents.
+- **Prisma & Raw SQL Migrations**:
+  - Prisma generates standard tables, enums, indexes, and composite FKs.
+  - Custom SQL migration files (`prisma migrate dev --create-only`) add PostgreSQL `BEFORE UPDATE` and `BEFORE DELETE` triggers on `audit_logs` and `document_access_logs` (`RAISE EXCEPTION 'append-only'`).
+  - **Seed Strategy**: Idempotent `prisma/seed.ts` seeds global `Permission`s, `CourtType`s, sample Indian courts, and **strictly synthetic** demo firm/client/case data for development and test suites.
