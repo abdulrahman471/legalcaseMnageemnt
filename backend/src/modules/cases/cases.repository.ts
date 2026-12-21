@@ -1,0 +1,182 @@
+import type { Prisma } from '@prisma/client';
+import type { TenantScope } from '../../shared/db/prisma';
+import { pageArgs } from '../../shared/validation';
+import type { EventsQuery, ListCasesQuery } from './cases.validation';
+
+const activeLawyers = {
+  where: { unassignedAt: null },
+  orderBy: [{ assignmentRole: 'asc' }, { assignedAt: 'asc' }],
+  include: {
+    lawyer: {
+      select: { id: true, userId: true, designation: true, membership: { select: { user: { select: { fullName: true } } } } },
+    },
+  },
+} satisfies Prisma.Case$lawyersArgs;
+
+export const caseListInclude = {
+  primaryClient: { select: { id: true, name: true } },
+  court: { select: { id: true, name: true, shortName: true } },
+  lawyers: activeLawyers,
+} satisfies Prisma.CaseInclude;
+
+export const caseDetailInclude = {
+  ...caseListInclude,
+  primaryClient: { select: { id: true, name: true, clientType: true, phone: true, email: true } },
+  court: { select: { id: true, name: true, shortName: true, courtType: { select: { code: true, name: true } } } },
+  courtLocation: { select: { id: true, benchName: true, city: true } },
+  parties: { orderBy: [{ isOurClient: 'desc' }, { createdAt: 'asc' }] },
+  courtReferences: { orderBy: { createdAt: 'asc' }, include: { court: { select: { id: true, name: true } } } },
+  createdBy: { select: { id: true, fullName: true } },
+  _count: {
+    select: {
+      hearings: { where: { deletedAt: null } },
+      documents: { where: { deletedAt: null } },
+      tasks: { where: { deletedAt: null, status: { not: 'DONE' } } },
+      notes: { where: { deletedAt: null } },
+    },
+  },
+} satisfies Prisma.CaseInclude;
+
+export const casesRepository = {
+  async list(scope: TenantScope, q: ListCasesQuery, access: Prisma.CaseWhereInput, lawyerProfileId: string | null) {
+    const where: Prisma.CaseWhereInput = {
+      AND: [
+        { organizationId: scope.organizationId, archivedAt: q.archived ? { not: null } : null },
+        access,
+        q.status ? { status: q.status } : {},
+        q.category ? { category: q.category } : {},
+        q.priority ? { priority: q.priority } : {},
+        q.clientId ? { primaryClientId: q.clientId } : {},
+        q.courtId ? { courtId: q.courtId } : {},
+        q.lawyerId ? { lawyers: { some: { lawyerId: q.lawyerId, unassignedAt: null } } } : {},
+        q.mine ? { lawyers: { some: { lawyerId: lawyerProfileId ?? '00000000-0000-0000-0000-000000000000', unassignedAt: null } } } : {},
+        q.search
+          ? {
+              OR: [
+                { title: { contains: q.search, mode: 'insensitive' } },
+                { caseRef: { contains: q.search, mode: 'insensitive' } },
+                { courtCaseNumber: { contains: q.search, mode: 'insensitive' } },
+                { cnrNumber: { contains: q.search, mode: 'insensitive' } },
+                { filingNumber: { contains: q.search, mode: 'insensitive' } },
+                { primaryClient: { name: { contains: q.search, mode: 'insensitive' } } },
+                { parties: { some: { name: { contains: q.search, mode: 'insensitive' } } } },
+              ],
+            }
+          : {},
+      ],
+    };
+    const orderBy: Prisma.CaseOrderByWithRelationInput[] =
+      q.sortBy === 'nextHearingDate'
+        ? [{ nextHearingDate: { sort: q.sortOrder, nulls: 'last' } }, { updatedAt: 'desc' }]
+        : [{ [q.sortBy]: q.sortOrder }];
+    const [items, total] = await Promise.all([
+      scope.db.case.findMany({ where, include: caseListInclude, orderBy, ...pageArgs(q) }),
+      scope.db.case.count({ where }),
+    ]);
+    return { items, total };
+  },
+
+  findDetail: (scope: TenantScope, id: string, access: Prisma.CaseWhereInput) =>
+    scope.db.case.findFirst({ where: { AND: [{ id, organizationId: scope.organizationId }, access] }, include: caseDetailInclude }),
+
+  findRef: (scope: TenantScope, id: string, access: Prisma.CaseWhereInput) =>
+    scope.db.case.findFirst({
+      where: { AND: [{ id, organizationId: scope.organizationId }, access] },
+      select: {
+        id: true,
+        caseRef: true,
+        title: true,
+        status: true,
+        archivedAt: true,
+        primaryClientId: true,
+        courtId: true,
+        courtLocationId: true,
+      },
+    }),
+
+  findRaw: (scope: TenantScope, id: string) => scope.db.case.findFirst({ where: { id, organizationId: scope.organizationId } }),
+
+  caseRefExists: async (scope: TenantScope, caseRef: string) =>
+    (await scope.db.case.count({ where: { organizationId: scope.organizationId, caseRef } })) > 0,
+
+  create: (scope: TenantScope, data: Omit<Prisma.CaseUncheckedCreateInput, 'organizationId'>) =>
+    scope.db.case.create({ data: { ...data, organizationId: scope.organizationId } }),
+
+  update: (scope: TenantScope, id: string, data: Prisma.CaseUncheckedUpdateInput) =>
+    scope.db.case.update({ where: { id, organizationId: scope.organizationId }, data }),
+
+  // ---- parties
+  createParty: (scope: TenantScope, caseId: string, data: Omit<Prisma.CasePartyUncheckedCreateInput, 'organizationId' | 'caseId'>) =>
+    scope.db.caseParty.create({ data: { ...data, caseId, organizationId: scope.organizationId } }),
+  findParty: (scope: TenantScope, caseId: string, partyId: string) =>
+    scope.db.caseParty.findFirst({ where: { id: partyId, caseId, organizationId: scope.organizationId } }),
+  updateParty: (scope: TenantScope, partyId: string, data: Prisma.CasePartyUncheckedUpdateInput) =>
+    scope.db.caseParty.update({ where: { id: partyId, organizationId: scope.organizationId }, data }),
+  deleteParty: (scope: TenantScope, partyId: string) =>
+    scope.db.caseParty.delete({ where: { id: partyId, organizationId: scope.organizationId } }),
+  listParties: (scope: TenantScope, caseId: string) =>
+    scope.db.caseParty.findMany({
+      where: { caseId, organizationId: scope.organizationId },
+      orderBy: [{ isOurClient: 'desc' }, { createdAt: 'asc' }],
+    }),
+
+  // ---- advocate assignments
+  activeAssignments: (scope: TenantScope, caseId: string) =>
+    scope.db.caseLawyer.findMany({ where: { caseId, organizationId: scope.organizationId, ...activeLawyers.where }, include: activeLawyers.include, orderBy: activeLawyers.orderBy }),
+  findAssignment: (scope: TenantScope, caseId: string, assignmentId: string) =>
+    scope.db.caseLawyer.findFirst({
+      where: { id: assignmentId, caseId, organizationId: scope.organizationId, unassignedAt: null },
+      include: activeLawyers.include,
+    }),
+  createAssignment: (scope: TenantScope, data: Omit<Prisma.CaseLawyerUncheckedCreateInput, 'organizationId'>) =>
+    scope.db.caseLawyer.create({ data: { ...data, organizationId: scope.organizationId }, include: activeLawyers.include }),
+  updateAssignment: (scope: TenantScope, id: string, data: Prisma.CaseLawyerUncheckedUpdateInput) =>
+    scope.db.caseLawyer.update({ where: { id, organizationId: scope.organizationId }, data }),
+
+  // ---- court references
+  listReferences: (scope: TenantScope, caseId: string) =>
+    scope.db.courtCaseReference.findMany({
+      where: { caseId, organizationId: scope.organizationId },
+      include: { court: { select: { id: true, name: true } } },
+      orderBy: { createdAt: 'asc' },
+    }),
+  createReference: (scope: TenantScope, caseId: string, data: Omit<Prisma.CourtCaseReferenceUncheckedCreateInput, 'organizationId' | 'caseId'>) =>
+    scope.db.courtCaseReference.create({
+      data: { ...data, caseId, organizationId: scope.organizationId },
+      include: { court: { select: { id: true, name: true } } },
+    }),
+  findReference: (scope: TenantScope, caseId: string, id: string) =>
+    scope.db.courtCaseReference.findFirst({ where: { id, caseId, organizationId: scope.organizationId } }),
+  deleteReference: (scope: TenantScope, id: string) =>
+    scope.db.courtCaseReference.delete({ where: { id, organizationId: scope.organizationId } }),
+
+  nextHearing: (scope: TenantScope, caseId: string) =>
+    scope.db.hearing.findFirst({
+      where: { organizationId: scope.organizationId, caseId, status: 'SCHEDULED', deletedAt: null, startAt: { gte: new Date() } },
+      orderBy: { startAt: 'asc' },
+      select: { id: true, startAt: true, hearingType: true, purpose: true },
+    }),
+
+  cancelPendingHearings: (scope: TenantScope, caseId: string) =>
+    scope.db.hearing.updateMany({
+      where: { organizationId: scope.organizationId, caseId, status: 'SCHEDULED', deletedAt: null },
+      data: { status: 'CANCELLED', adjournmentReason: 'Case closed' },
+    }),
+
+  // ---- timeline (append-only)
+  createEvent: (scope: TenantScope, data: Omit<Prisma.CaseEventUncheckedCreateInput, 'organizationId'>) =>
+    scope.db.caseEvent.create({ data: { ...data, organizationId: scope.organizationId } }),
+  async listEvents(scope: TenantScope, caseId: string, q: EventsQuery) {
+    const where = { caseId, organizationId: scope.organizationId };
+    const [items, total] = await Promise.all([
+      scope.db.caseEvent.findMany({
+        where,
+        include: { actor: { select: { id: true, fullName: true } } },
+        orderBy: { occurredAt: 'desc' },
+        ...pageArgs(q),
+      }),
+      scope.db.caseEvent.count({ where }),
+    ]);
+    return { items, total };
+  },
+};

@@ -1,7 +1,101 @@
-/**
- * LEXFLOW Express Application Setup (Phase 1 Placeholder)
- *
- * Phase 3 will configure Express middleware, health checks, centralized error
- * handling, and versioned API module routes here.
- */
-export {};
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import express, { Router, type Express } from 'express';
+import helmet from 'helmet';
+import { pinoHttp } from 'pino-http';
+import { config } from './config/env';
+import { logger } from './config/logger';
+import { errorHandler, notFoundHandler } from './middleware/error-handler';
+import { apiRateLimit, requestId } from './middleware/security';
+import { prisma } from './shared/db/prisma';
+import { buildOpenApiDocument } from './shared/http/openapi';
+import { auditRouter } from './modules/audit/audit.routes';
+import { authRouter } from './modules/auth/auth.routes';
+import { casesRouter } from './modules/cases/cases.routes';
+import { clientsRouter } from './modules/clients/clients.routes';
+import { courtsRouter } from './modules/courts/courts.routes';
+import { dashboardRouter } from './modules/dashboard/dashboard.routes';
+import { documentsRouter } from './modules/documents/documents.routes';
+import { hearingsRouter } from './modules/hearings/hearings.routes';
+import { lawyersRouter } from './modules/lawyers/lawyers.routes';
+import { caseNotesRouter, notesRouter } from './modules/notes/notes.routes';
+import { notificationsRouter } from './modules/notifications/notifications.routes';
+import { organizationsRouter } from './modules/organizations/organizations.routes';
+import { rolesRouter } from './modules/roles/roles.routes';
+import { tasksRouter } from './modules/tasks/tasks.routes';
+import { usersRouter } from './modules/users/users.routes';
+
+export function createApp(): Express {
+  const app = express();
+  app.disable('x-powered-by');
+  if (config.TRUST_PROXY) app.set('trust proxy', 1);
+
+  app.use(requestId);
+  app.use(
+    pinoHttp({
+      logger,
+      genReqId: (req) => (req as express.Request).requestId,
+      customLogLevel: (_req, res, err) => (err || res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info'),
+      serializers: {
+        req: (req: { method: string; url: string; id: string }) => ({ method: req.method, url: req.url, id: req.id }),
+        res: (res: { statusCode: number }) => ({ statusCode: res.statusCode }),
+      },
+    }),
+  );
+  app.use(
+    helmet({
+      contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
+      crossOriginResourcePolicy: { policy: 'same-site' },
+      hsts: config.isProduction,
+    }),
+  );
+  app.use(
+    cors({
+      origin: (origin, cb) => cb(null, !origin || config.allowedOrigins.includes(origin.replace(/\/$/, ''))),
+      credentials: true,
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Organization-Id', 'X-CSRF-Token', 'X-Request-Id'],
+      exposedHeaders: ['X-Request-Id'],
+    }),
+  );
+  app.use(express.json({ limit: '1mb' }));
+  app.use(cookieParser());
+
+  const api = Router();
+
+  // Liveness + readiness (database reachable through the runtime role).
+  api.get('/health', async (_req, res) => {
+    const startedAt = Date.now();
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      res.json({ success: true, data: { status: 'ok', database: 'up', latencyMs: Date.now() - startedAt, version: '1.0.0-r1' } });
+    } catch {
+      res.status(503).json({ success: false, error: { code: 'DATABASE_UNAVAILABLE', message: 'Database is not reachable' } });
+    }
+  });
+  api.get('/openapi.json', (_req, res) => {
+    res.json(buildOpenApiDocument());
+  });
+
+  api.use('/auth', authRouter);
+  api.use(apiRateLimit);
+  api.use('/organizations', organizationsRouter);
+  api.use('/users', usersRouter);
+  api.use('/roles', rolesRouter);
+  api.use('/clients', clientsRouter);
+  api.use('/lawyers', lawyersRouter);
+  api.use('/courts', courtsRouter);
+  api.use('/cases', casesRouter);
+  api.use('/cases', caseNotesRouter);
+  api.use('/notes', notesRouter);
+  api.use('/hearings', hearingsRouter);
+  api.use('/documents', documentsRouter);
+  api.use('/tasks', tasksRouter);
+  api.use('/notifications', notificationsRouter);
+  api.use('/audit-logs', auditRouter);
+  api.use('/', dashboardRouter);
+
+  app.use('/api/v1', api);
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+  return app;
+}
