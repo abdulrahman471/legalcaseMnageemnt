@@ -1,14 +1,977 @@
-// LEXFLOW Prisma Schema (Phase 1 Placeholder)
+// =============================================================================
+// LEXFLOW — Release 1 PostgreSQL schema (Prisma ORM)
+// Source of truth: docs/DATABASE_SCHEMA.md
 //
-// Phase 2 will finalize the ER model and constraints in docs/DATABASE_SCHEMA.md.
-// Phase 3 will configure the PostgreSQL datasource, Prisma Client generator,
-// and initial migrations here.
+// Tenant-isolation rules implemented here:
+//   * Every tenant-owned table carries a NOT NULL "organizationId".
+//   * References between tenant-owned rows use COMPOSITE foreign keys
+//     ("organizationId", "<ref>Id") -> ("organizationId", "id"), so PostgreSQL itself rejects
+//     any attempt to link a row to another organization's row.
+//   * Row-Level Security policies, append-only triggers and the runtime role's GRANTs are added in
+//     hand-written SQL migrations (see prisma/migrations/*_rls_triggers_grants).
+// =============================================================================
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  // Runtime connection: the NON-superuser role (lexflow_app) so Row-Level Security applies.
+  url       = env("DATABASE_URL")
+  // Migration connection: the schema owner (used by `prisma migrate`).
+  directUrl = env("DIRECT_DATABASE_URL")
+}
+
+// ----------------------------------------------------------------------------- Enums
+
+enum MembershipStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+}
+
+enum ClientType {
+  INDIVIDUAL
+  CORPORATE
+}
+
+enum ClientStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum CaseCategory {
+  CIVIL
+  CRIMINAL
+  FAMILY
+  CONSUMER
+  CORPORATE
+  ARBITRATION
+  CONSTITUTIONAL
+  LABOUR
+  PROPERTY
+  TAX
+  OTHER
+}
+
+enum CaseStatus {
+  OPEN
+  ON_HOLD
+  CLOSED
+}
+
+enum CaseOutcome {
+  ALLOWED
+  PARTLY_ALLOWED
+  DISMISSED
+  SETTLED
+  WITHDRAWN
+  DISPOSED
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum PartyRole {
+  PETITIONER
+  RESPONDENT
+  PLAINTIFF
+  DEFENDANT
+  APPELLANT
+  COMPLAINANT
+  ACCUSED
+  INTERVENOR
+  OPPOSING_COUNSEL
+  WITNESS
+  OTHER
+}
+
+enum AssignmentRole {
+  LEAD
+  ASSISTING
+  SENIOR_COUNSEL
+}
+
+enum CourtReferenceType {
+  CNR
+  FILING
+  REGISTRATION
+  DIARY
+  APPEAL
+  OTHER
+}
+
+enum HearingType {
+  ADMISSION
+  FIRST_HEARING
+  INTERIM_APPLICATION
+  BAIL
+  EVIDENCE
+  CROSS_EXAMINATION
+  ARGUMENTS
+  FINAL_HEARING
+  JUDGMENT
+  MENTION
+  OTHER
+}
+
+enum HearingStatus {
+  SCHEDULED
+  COMPLETED
+  ADJOURNED
+  CANCELLED
+}
+
+enum DocumentCategory {
+  PLEADING
+  PETITION
+  VAKALATNAMA
+  AFFIDAVIT
+  EVIDENCE
+  ORDER
+  JUDGMENT
+  NOTICE
+  CORRESPONDENCE
+  CONTRACT
+  OTHER
+}
+
+enum DocumentVisibility {
+  TEAM
+  PRIVATE
+  CLIENT_VISIBLE
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  IN_REVIEW
+  DONE
+}
+
+enum LawyerAvailability {
+  AVAILABLE
+  IN_COURT
+  ON_LEAVE
+}
+
+// ----------------------------------------------------------------------------- Identity
+
+model User {
+  id               String    @id @default(uuid()) @db.Uuid
+  email            String    @unique @db.VarChar(254)
+  passwordHash     String
+  fullName         String    @db.VarChar(120)
+  phone            String?   @db.VarChar(20)
+  emailVerifiedAt  DateTime?
+  isSuspended      Boolean   @default(false)
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime?
+  lastLoginAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  deletedAt        DateTime?
+
+  memberships         OrganizationMembership[] @relation("MemberUser")
+  invitationsSent     OrganizationMembership[] @relation("MemberInvitedBy")
+  sessions            UserSession[]
+  emailVerifyTokens   EmailVerificationToken[]
+  passwordResetTokens PasswordResetToken[]
+  casesCreated        Case[]                   @relation("CaseCreatedBy")
+  notes               CaseNote[]
+  caseEvents          CaseEvent[]
+  hearingsCreated     Hearing[]                @relation("HearingCreatedBy")
+  hearingParticipants HearingParticipant[]
+  documentsUploaded   Document[]               @relation("DocumentUploader")
+  documentsDeleted    Document[]               @relation("DocumentDeletedBy")
+  versionsUploaded    DocumentVersion[]
+  documentAccessLogs  DocumentAccessLog[]
+  tasksAssigned       Task[]                   @relation("TaskAssignee")
+  tasksCreated        Task[]                   @relation("TaskCreator")
+  taskComments        TaskComment[]
+  notifications       Notification[]
+  auditLogs           AuditLog[]
+  clientsCreated      Client[]                 @relation("ClientCreatedBy")
+  caseAssignmentsMade CaseLawyer[]             @relation("CaseLawyerAssignedBy")
+
+  @@map("users")
+}
+
+/// Refresh-token sessions. Each refresh rotates to a NEW row in the same token family; the
+/// previous row is revoked with reason ROTATED. Presenting a ROTATED token again is treated as
+/// theft: the whole family is revoked (REUSE_DETECTED).
+model UserSession {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  organizationId   String?   @db.Uuid
+  refreshTokenHash String    @unique @db.Char(64)
+  tokenFamilyId    String    @db.Uuid
+  ipAddress        String?   @db.VarChar(64)
+  userAgent        String?   @db.VarChar(400)
+  expiresAt        DateTime
+  lastUsedAt       DateTime  @default(now())
+  revokedAt        DateTime?
+  revokedReason    String?   @db.VarChar(40)
+  createdAt        DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([tokenFamilyId])
+  @@map("user_sessions")
+}
+
+model EmailVerificationToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique @db.Char(64)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("email_verification_tokens")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique @db.Char(64)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+// ----------------------------------------------------------------------------- Organizations & RBAC
+
+model Organization {
+  id                  String    @id @default(uuid()) @db.Uuid
+  name                String    @db.VarChar(160)
+  slug                String    @unique @db.VarChar(80)
+  email               String?   @db.VarChar(254)
+  phone               String?   @db.VarChar(20)
+  address             String?   @db.VarChar(400)
+  city                String?   @db.VarChar(80)
+  state               String?   @db.VarChar(80)
+  jurisdictionDefault String    @default("IN") @db.VarChar(8)
+  timezone            String    @default("Asia/Kolkata") @db.VarChar(64)
+  subscriptionTier    String    @default("FREE") @db.VarChar(20)
+  retentionDays       Int       @default(2555)
+  caseRefPrefix       String    @default("LF") @db.VarChar(10)
+  nextCaseSeq         Int       @default(1)
+  isActive            Boolean   @default(true)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+
+  roles             Role[]
+  memberships       OrganizationMembership[]
+  clients           Client[]
+  clientContacts    ClientContact[]
+  lawyerProfiles    LawyerProfile[]
+  staffProfiles     StaffProfile[]
+  cases             Case[]
+  caseParties       CaseParty[]
+  caseLawyers       CaseLawyer[]
+  caseNotes         CaseNote[]
+  caseEvents        CaseEvent[]
+  courts            Court[]
+  courtLocations    CourtLocation[]
+  courtrooms        Courtroom[]
+  courtReferences   CourtCaseReference[]
+  hearings          Hearing[]
+  hearingAttendees  HearingParticipant[]
+  documents         Document[]
+  documentVersions  DocumentVersion[]
+  documentAccess    DocumentAccessLog[]
+  tasks             Task[]
+  taskDependencies  TaskDependency[]
+  taskComments      TaskComment[]
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+
+  @@index([isActive])
+  @@map("organizations")
+}
+
+model Role {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  key            String   @db.VarChar(40)
+  name           String   @db.VarChar(80)
+  description    String?  @db.VarChar(300)
+  isSystem       Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization             @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  permissions  RolePermission[]
+  memberships  OrganizationMembership[]
+
+  @@unique([organizationId, key])
+  @@unique([organizationId, id])
+  @@map("roles")
+}
+
+model Permission {
+  id          String @id @default(uuid()) @db.Uuid
+  key         String @unique @db.VarChar(60)
+  module      String @db.VarChar(40)
+  description String @db.VarChar(200)
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String   @db.Uuid
+  permissionId String   @db.Uuid
+  createdAt    DateTime @default(now())
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model OrganizationMembership {
+  id              String           @id @default(uuid()) @db.Uuid
+  organizationId  String           @db.Uuid
+  userId          String           @db.Uuid
+  roleId          String           @db.Uuid
+  status          MembershipStatus @default(INVITED)
+  invitedById     String?          @db.Uuid
+  inviteTokenHash String?          @unique @db.Char(64)
+  inviteExpiresAt DateTime?
+  joinedAt        DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user          User           @relation("MemberUser", fields: [userId], references: [id], onDelete: Restrict)
+  invitedBy     User?          @relation("MemberInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+  // Composite FK: a membership can only reference a role of the SAME organization.
+  role          Role           @relation(fields: [organizationId, roleId], references: [organizationId, id], onDelete: Restrict)
+  lawyerProfile LawyerProfile?
+  staffProfile  StaffProfile?
+
+  @@unique([organizationId, userId])
+  @@index([organizationId, status])
+  @@index([userId])
+  @@map("organization_memberships")
+}
+
+// ----------------------------------------------------------------------------- Clients
+
+model Client {
+  id                String       @id @default(uuid()) @db.Uuid
+  organizationId    String       @db.Uuid
+  clientType        ClientType
+  name              String       @db.VarChar(200)
+  email             String?      @db.VarChar(254)
+  phone             String?      @db.VarChar(20)
+  alternatePhone    String?      @db.VarChar(20)
+  address           String?      @db.VarChar(400)
+  city              String?      @db.VarChar(80)
+  state             String?      @db.VarChar(80)
+  pincode           String?      @db.VarChar(6)
+  /// Stored in full; always MASKED in API responses unless revealed via the audited endpoint.
+  pan               String?      @db.VarChar(10)
+  gstin             String?      @db.VarChar(15)
+  occupation        String?      @db.VarChar(120)
+  notes             String?      @db.VarChar(2000)
+  status            ClientStatus @default(ACTIVE)
+  consentRecordedAt DateTime?
+  createdById       String?      @db.Uuid
+  archivedAt        DateTime?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User?           @relation("ClientCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  contacts     ClientContact[]
+  cases        Case[]
+  documents    Document[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, name])
+  @@index([organizationId, status])
+  @@map("clients")
+}
+
+model ClientContact {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  clientId       String   @db.Uuid
+  name           String   @db.VarChar(160)
+  designation    String?  @db.VarChar(120)
+  email          String?  @db.VarChar(254)
+  phone          String?  @db.VarChar(20)
+  isPrimary      Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  client       Client       @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Cascade)
+
+  @@index([organizationId, clientId])
+  @@map("client_contacts")
+}
+
+// ----------------------------------------------------------------------------- Lawyers & staff
+
+model LawyerProfile {
+  id                 String             @id @default(uuid()) @db.Uuid
+  organizationId     String             @db.Uuid
+  userId             String             @db.Uuid
+  designation        String?            @db.VarChar(120)
+  barEnrollmentNo    String?            @db.VarChar(40)
+  barCouncilState    String?            @db.VarChar(80)
+  enrollmentYear     Int?
+  qualifications     String?            @db.VarChar(300)
+  practiceAreas      String[]
+  availabilityStatus LawyerAvailability @default(AVAILABLE)
+  maxActiveCases     Int?
+  isActive           Boolean            @default(true)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  // Composite FK to the membership guarantees the advocate is a member of THIS organization.
+  membership   OrganizationMembership @relation(fields: [organizationId, userId], references: [organizationId, userId], onDelete: Restrict)
+  assignments  CaseLawyer[]
+  hearings     Hearing[]
+
+  @@unique([organizationId, userId])
+  @@unique([organizationId, barEnrollmentNo])
+  @@unique([organizationId, id])
+  @@map("lawyer_profiles")
+}
+
+model StaffProfile {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  userId         String   @db.Uuid
+  designation    String   @db.VarChar(120)
+  department     String?  @db.VarChar(120)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  membership   OrganizationMembership @relation(fields: [organizationId, userId], references: [organizationId, userId], onDelete: Restrict)
+
+  @@unique([organizationId, userId])
+  @@map("staff_profiles")
+}
+
+// ----------------------------------------------------------------------------- Courts (global directory + firm-added entries)
+
+model CourtType {
+  id        String @id @default(uuid()) @db.Uuid
+  code      String @unique @db.VarChar(20)
+  name      String @db.VarChar(80)
+  sortOrder Int
+
+  courts Court[]
+
+  @@map("court_types")
+}
+
+/// organizationId NULL = global directory entry (seeded, read-only to firms).
+model Court {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String?  @db.Uuid
+  courtTypeId    String   @db.Uuid
+  name           String   @db.VarChar(200)
+  shortName      String?  @db.VarChar(40)
+  state          String?  @db.VarChar(80)
+  district       String?  @db.VarChar(80)
+  city           String?  @db.VarChar(80)
+  jurisdiction   String?  @db.VarChar(200)
+  isGlobal       Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization?        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  courtType    CourtType            @relation(fields: [courtTypeId], references: [id], onDelete: Restrict)
+  locations    CourtLocation[]
+  cases        Case[]
+  hearings     Hearing[]
+  references   CourtCaseReference[]
+
+  @@index([organizationId, courtTypeId])
+  @@index([state])
+  @@map("courts")
+}
+
+model CourtLocation {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String?  @db.Uuid
+  courtId        String   @db.Uuid
+  benchName      String   @db.VarChar(160)
+  city           String   @db.VarChar(80)
+  complexName    String?  @db.VarChar(160)
+  address        String?  @db.VarChar(400)
+  createdAt      DateTime @default(now())
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  court        Court         @relation(fields: [courtId], references: [id], onDelete: Restrict)
+  courtrooms   Courtroom[]
+  cases        Case[]
+  hearings     Hearing[]
+
+  @@index([courtId])
+  @@map("court_locations")
+}
+
+model Courtroom {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String?  @db.Uuid
+  courtLocationId String   @db.Uuid
+  roomNumber      String   @db.VarChar(40)
+  floor           String?  @db.VarChar(40)
+  presidingJudge  String?  @db.VarChar(160)
+  notes           String?  @db.VarChar(400)
+  createdAt       DateTime @default(now())
+
+  organization  Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  courtLocation CourtLocation @relation(fields: [courtLocationId], references: [id], onDelete: Restrict)
+  hearings      Hearing[]
+
+  @@index([courtLocationId])
+  @@map("courtrooms")
+}
+
+// ----------------------------------------------------------------------------- Cases
+
+model Case {
+  id                 String       @id @default(uuid()) @db.Uuid
+  organizationId     String       @db.Uuid
+  primaryClientId    String       @db.Uuid
+  courtId            String?      @db.Uuid
+  courtLocationId    String?      @db.Uuid
+  caseRef            String       @db.VarChar(40)
+  courtCaseNumber    String?      @db.VarChar(80)
+  filingNumber       String?      @db.VarChar(80)
+  cnrNumber          String?      @db.VarChar(16)
+  title              String       @db.VarChar(300)
+  description        String?      @db.VarChar(5000)
+  category           CaseCategory
+  caseType           String       @db.VarChar(120)
+  jurisdiction       String?      @db.VarChar(160)
+  lifecycleConfigKey String       @db.VarChar(40)
+  stage              String       @db.VarChar(40)
+  status             CaseStatus   @default(OPEN)
+  priority           Priority     @default(MEDIUM)
+  outcome            CaseOutcome?
+  judgeName          String?      @db.VarChar(160)
+  filingDate         DateTime?    @db.Date
+  nextHearingDate    DateTime?
+  closedAt           DateTime?
+  archivedAt         DateTime?
+  createdById        String?      @db.Uuid
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  organization    Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  primaryClient   Client               @relation(fields: [organizationId, primaryClientId], references: [organizationId, id], onDelete: Restrict)
+  court           Court?               @relation(fields: [courtId], references: [id], onDelete: Restrict)
+  courtLocation   CourtLocation?       @relation(fields: [courtLocationId], references: [id], onDelete: Restrict)
+  createdBy       User?                @relation("CaseCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  parties         CaseParty[]
+  lawyers         CaseLawyer[]
+  notes           CaseNote[]
+  events          CaseEvent[]
+  courtReferences CourtCaseReference[]
+  hearings        Hearing[]
+  documents       Document[]
+  tasks           Task[]
+
+  @@unique([organizationId, caseRef])
+  @@unique([organizationId, id])
+  @@index([organizationId, status, priority])
+  @@index([organizationId, cnrNumber])
+  @@index([organizationId, primaryClientId])
+  @@index([organizationId, nextHearingDate])
+  @@map("cases")
+}
+
+model CaseParty {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  caseId         String    @db.Uuid
+  partyRole      PartyRole
+  name           String    @db.VarChar(200)
+  isOurClient    Boolean   @default(false)
+  counselName    String?   @db.VarChar(160)
+  contactInfo    String?   @db.VarChar(300)
+  address        String?   @db.VarChar(400)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  case         Case                 @relation(fields: [organizationId, caseId], references: [organizationId, id], onDelete: Cascade)
+  hearingsAt   HearingParticipant[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, caseId])
+  @@index([organizationId, name])
+  @@map("case_parties")
+}
+
+model CaseLawyer {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @db.Uuid
+  caseId         String         @db.Uuid
+  lawyerId       String         @db.Uuid
+  assignmentRole AssignmentRole
+  assignedById   String?        @db.Uuid
+  assignedAt     DateTime       @default(now())
+  unassignedAt   DateTime?
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  case         Case          @relation(fields: [organizationId, caseId], references: [organizationId, id], onDelete: Cascade)
+  lawyer       LawyerProfile @relation(fields: [organizationId, lawyerId], references: [organizationId, id], onDelete: Restrict)
+  assignedBy   User?         @relation("CaseLawyerAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, caseId, lawyerId])
+  @@index([organizationId, lawyerId])
+  @@map("case_lawyers")
+}
+
+model CaseNote {
+  id              String    @id @default(uuid()) @db.Uuid
+  organizationId  String    @db.Uuid
+  caseId          String    @db.Uuid
+  authorId        String    @db.Uuid
+  parentNoteId    String?   @db.Uuid
+  body            String    @db.VarChar(10000)
+  isClientVisible Boolean   @default(false)
+  isPinned        Boolean   @default(false)
+  editedAt        DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  case         Case         @relation(fields: [organizationId, caseId], references: [organizationId, id], onDelete: Cascade)
+  author       User         @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  parent       CaseNote?    @relation("NoteThread", fields: [organizationId, parentNoteId], references: [organizationId, id], onDelete: Restrict)
+  replies      CaseNote[]   @relation("NoteThread")
+
+  @@unique([organizationId, id])
+  @@index([organizationId, caseId, createdAt])
+  @@map("case_notes")
+}
+
+/// Append-only matter timeline (UPDATE/DELETE blocked by trigger).
+model CaseEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  caseId         String   @db.Uuid
+  actorId        String?  @db.Uuid
+  eventType      String   @db.VarChar(60)
+  title          String   @db.VarChar(300)
+  metadataJson   Json?
+  occurredAt     DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  case         Case         @relation(fields: [organizationId, caseId], references: [organizationId, id], onDelete: Restrict)
+  actor        User?        @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, caseId, occurredAt])
+  @@index([organizationId, occurredAt])
+  @@map("case_events")
+}
+
+model CourtCaseReference {
+  id              String             @id @default(uuid()) @db.Uuid
+  organizationId  String             @db.Uuid
+  caseId          String             @db.Uuid
+  courtId         String?            @db.Uuid
+  referenceType   CourtReferenceType
+  referenceNumber String             @db.VarChar(80)
+  notes           String?            @db.VarChar(300)
+  createdAt       DateTime           @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  case         Case         @relation(fields: [organizationId, caseId], references: [organizationId, id], onDelete: Cascade)
+  court        Court?       @relation(fields: [courtId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, referenceType, referenceNumber])
+  @@index([organizationId, caseId])
+  @@map("court_case_references")
+}
+
+// ----------------------------------------------------------------------------- Hearings
+
+model Hearing {
+  id                     String        @id @default(uuid()) @db.Uuid
+  organizationId         String        @db.Uuid
+  caseId                 String        @db.Uuid
+  courtId                String?       @db.Uuid
+  courtLocationId        String?       @db.Uuid
+  courtroomId            String?       @db.Uuid
+  assignedLawyerId       String?       @db.Uuid
+  startAt                DateTime
+  endAt                  DateTime
+  hearingType            HearingType
+  purpose                String?       @db.VarChar(500)
+  causeListItemNo        String?       @db.VarChar(20)
+  judgeName              String?       @db.VarChar(160)
+  status                 HearingStatus @default(SCHEDULED)
+  outcomeSummary         String?       @db.VarChar(5000)
+  adjournmentReason      String?       @db.VarChar(1000)
+  orderSummary           String?       @db.VarChar(5000)
+  nextHearingDate        DateTime?
+  rescheduledFromId      String?       @db.Uuid
+  conflictOverrideReason String?       @db.VarChar(500)
+  createdById            String?       @db.Uuid
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
+  deletedAt              DateTime?
+
+  organization    Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  case            Case                 @relation(fields: [organizationId, caseId], references: [organizationId, id], onDelete: Restrict)
+  court           Court?               @relation(fields: [courtId], references: [id], onDelete: Restrict)
+  courtLocation   CourtLocation?       @relation(fields: [courtLocationId], references: [id], onDelete: Restrict)
+  courtroom       Courtroom?           @relation(fields: [courtroomId], references: [id], onDelete: Restrict)
+  assignedLawyer  LawyerProfile?       @relation(fields: [organizationId, assignedLawyerId], references: [organizationId, id], onDelete: Restrict)
+  rescheduledFrom Hearing?             @relation("HearingChain", fields: [organizationId, rescheduledFromId], references: [organizationId, id], onDelete: Restrict)
+  followUps       Hearing[]            @relation("HearingChain")
+  createdBy       User?                @relation("HearingCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  participants    HearingParticipant[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, startAt])
+  @@index([organizationId, assignedLawyerId, startAt])
+  @@index([organizationId, courtroomId, startAt])
+  @@index([organizationId, caseId, startAt])
+  @@map("hearings")
+}
+
+model HearingParticipant {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  hearingId      String   @db.Uuid
+  userId         String?  @db.Uuid
+  casePartyId    String?  @db.Uuid
+  role           String   @db.VarChar(80)
+  attended       Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  hearing      Hearing      @relation(fields: [organizationId, hearingId], references: [organizationId, id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  caseParty    CaseParty?   @relation(fields: [organizationId, casePartyId], references: [organizationId, id], onDelete: Restrict)
+
+  @@index([organizationId, hearingId])
+  @@map("hearing_participants")
+}
+
+// ----------------------------------------------------------------------------- Documents (private vault)
+
+model Document {
+  id             String             @id @default(uuid()) @db.Uuid
+  organizationId String             @db.Uuid
+  caseId         String?            @db.Uuid
+  clientId       String?            @db.Uuid
+  uploadedById   String             @db.Uuid
+  title          String             @db.VarChar(200)
+  description    String?            @db.VarChar(1000)
+  category       DocumentCategory
+  visibility     DocumentVisibility @default(TEAM)
+  /// Release 1 stores exactly one version (1). Release 3 adds multi-version history & approval.
+  currentVersion Int                @default(1)
+  retentionUntil DateTime?
+  deletedById    String?            @db.Uuid
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  deletedAt      DateTime?
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  case         Case?               @relation(fields: [organizationId, caseId], references: [organizationId, id], onDelete: Restrict)
+  client       Client?             @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Restrict)
+  uploadedBy   User                @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  deletedBy    User?               @relation("DocumentDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+  versions     DocumentVersion[]
+  accessLogs   DocumentAccessLog[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, caseId, category])
+  @@index([organizationId, createdAt])
+  @@map("documents")
+}
+
+model DocumentVersion {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @db.Uuid
+  documentId       String   @db.Uuid
+  uploadedById     String   @db.Uuid
+  versionNumber    Int
+  storageProvider  String   @db.VarChar(20)
+  storageKey       String   @unique @db.VarChar(300)
+  originalFilename String   @db.VarChar(255)
+  mimeType         String   @db.VarChar(120)
+  sizeBytes        BigInt
+  sha256Checksum   String   @db.Char(64)
+  createdAt        DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  document     Document     @relation(fields: [organizationId, documentId], references: [organizationId, id], onDelete: Restrict)
+  uploadedBy   User         @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  @@unique([documentId, versionNumber])
+  @@index([organizationId, documentId])
+  @@map("document_versions")
+}
+
+/// Append-only download/preview trail (UPDATE/DELETE blocked by trigger).
+model DocumentAccessLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  documentId     String   @db.Uuid
+  versionNumber  Int
+  userId         String   @db.Uuid
+  action         String   @db.VarChar(20)
+  ipAddress      String?  @db.VarChar(64)
+  userAgent      String?  @db.VarChar(400)
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  document     Document     @relation(fields: [organizationId, documentId], references: [organizationId, id], onDelete: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, documentId, createdAt])
+  @@map("document_access_logs")
+}
+
+// ----------------------------------------------------------------------------- Tasks
+
+model Task {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @db.Uuid
+  caseId         String?    @db.Uuid
+  assigneeId     String?    @db.Uuid
+  createdById    String     @db.Uuid
+  title          String     @db.VarChar(200)
+  description    String?    @db.VarChar(5000)
+  status         TaskStatus @default(TODO)
+  priority       Priority   @default(MEDIUM)
+  dueDate        DateTime?
+  completedAt    DateTime?
+  boardOrder     Int        @default(0)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  deletedAt      DateTime?
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  case         Case?            @relation(fields: [organizationId, caseId], references: [organizationId, id], onDelete: Restrict)
+  assignee     User?            @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: Restrict)
+  createdBy    User             @relation("TaskCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  dependencies TaskDependency[] @relation("TaskBlocked")
+  dependents   TaskDependency[] @relation("TaskBlocking")
+  comments     TaskComment[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, status, dueDate])
+  @@index([organizationId, assigneeId])
+  @@index([organizationId, caseId])
+  @@map("tasks")
+}
+
+model TaskDependency {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @db.Uuid
+  taskId          String   @db.Uuid
+  dependsOnTaskId String   @db.Uuid
+  createdAt       DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  task         Task         @relation("TaskBlocked", fields: [organizationId, taskId], references: [organizationId, id], onDelete: Cascade)
+  dependsOn    Task         @relation("TaskBlocking", fields: [organizationId, dependsOnTaskId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([taskId, dependsOnTaskId])
+  @@index([organizationId, dependsOnTaskId])
+  @@map("task_dependencies")
+}
+
+model TaskComment {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  taskId         String   @db.Uuid
+  authorId       String   @db.Uuid
+  body           String   @db.VarChar(4000)
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  task         Task         @relation(fields: [organizationId, taskId], references: [organizationId, id], onDelete: Cascade)
+  author       User         @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, taskId, createdAt])
+  @@map("task_comments")
+}
+
+// ----------------------------------------------------------------------------- Notifications (in-app, synchronous in Release 1)
+
+model Notification {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  userId         String    @db.Uuid
+  type           String    @db.VarChar(60)
+  title          String    @db.VarChar(200)
+  body           String    @db.VarChar(1000)
+  link           String?   @db.VarChar(300)
+  readAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId, readAt])
+  @@index([organizationId, userId, createdAt])
+  @@map("notifications")
+}
+
+// ----------------------------------------------------------------------------- Audit (append-only)
+
+/// organizationId is NULL only for identity events that occur before an organization context
+/// exists (e.g. a failed login). UPDATE/DELETE are blocked by a PostgreSQL trigger.
+model AuditLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String?  @db.Uuid
+  actorUserId    String?  @db.Uuid
+  action         String   @db.VarChar(80)
+  resourceType   String   @db.VarChar(60)
+  resourceId     String?  @db.Uuid
+  beforeJson     Json?
+  afterJson      Json?
+  metadataJson   Json?
+  requestId      String?  @db.VarChar(64)
+  ipAddress      String?  @db.VarChar(64)
+  userAgent      String?  @db.VarChar(400)
+  createdAt      DateTime @default(now())
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  actor        User?         @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, resourceType, resourceId])
+  @@index([organizationId, actorUserId])
+  @@map("audit_logs")
 }
