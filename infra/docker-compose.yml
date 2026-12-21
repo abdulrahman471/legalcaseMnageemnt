@@ -1,6 +1,7 @@
-# Proposed Local Development Infrastructure for LEXFLOW
-# Do NOT start services until port conflicts (5432, 6379, 9000, 1025) are checked.
-# Core features require PostgreSQL; Redis, MinIO, and Mailpit are optional for extended features.
+# LEXFLOW Local Development Infrastructure
+# Release 1 requires only PostgreSQL:   docker compose -f infra/docker-compose.yml up -d postgres
+# Redis (Release 2+), Mailpit and MinIO are optional and are not started by default.
+# Check port conflicts (5432, 6379, 9000, 1025) before starting.
 
 services:
   postgres:
@@ -11,10 +12,14 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-lexflow}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lexflow_dev_password}
       POSTGRES_DB: ${POSTGRES_DB:-lexflow_db}
+      APP_DB_USER: ${APP_DB_USER:-lexflow_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-lexflow_app_dev_password}
+      POSTGRES_TEST_DB: ${POSTGRES_TEST_DB:-lexflow_test}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - lexflow_pg_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-lexflow} -d ${POSTGRES_DB:-lexflow_db}"]
       interval: 10s
