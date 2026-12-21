@@ -19,8 +19,10 @@ datasource db {
   provider  = "postgresql"
   // Runtime connection: the NON-superuser role (lexflow_app) so Row-Level Security applies.
   url       = env("DATABASE_URL")
-  // Migration connection: the schema owner (used by `prisma migrate`).
+  // Migration connection: lexflow_migrator, the NON-superuser owner of the schema (prisma migrate, seed).
   directUrl = env("DIRECT_DATABASE_URL")
+  // Scratch database for `prisma migrate dev` only, owned by the migrator (which has no CREATEDB).
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
 }
 
 // ----------------------------------------------------------------------------- Enums

@@ -8,7 +8,7 @@ import { as, createCase, createClient, ownerAsLawyer, registerFirm, type Session
  */
 describe('database-level safeguards', () => {
   const app = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL }); // runtime role lexflow_app
-  const ownerDb = new PrismaClient({ datasourceUrl: process.env.DIRECT_DATABASE_URL }); // schema owner
+  const ownerDb = new PrismaClient({ datasourceUrl: process.env.DIRECT_DATABASE_URL }); // schema owner (lexflow_migrator)
   let A: Session;
   let B: Session;
   let caseId: string;
@@ -69,8 +69,27 @@ describe('database-level safeguards', () => {
     await expect(asTenant((tx) => tx.$executeRaw`DELETE FROM audit_logs`)).rejects.toThrow(/permission denied/i);
     await expect(asTenant((tx) => tx.$executeRaw`UPDATE case_events SET title = 'tampered'`)).rejects.toThrow(/permission denied/i);
     await expect(asTenant((tx) => tx.$executeRaw`DELETE FROM document_access_logs`)).rejects.toThrow(/permission denied/i);
-    // Even the schema owner is stopped by the trigger.
-    await expect(ownerDb.$executeRaw`UPDATE audit_logs SET action = 'tampered' WHERE "organizationId" = ${A.organizationId}::uuid`).rejects.toThrow(/append-only|not allowed|immutable/i);
+    // Even the schema owner (lexflow_migrator) is stopped by the trigger, also with the RLS bypass on.
+    await expect(
+      ownerDb.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.rls_bypass', 'on', true)`;
+        await tx.$executeRaw`UPDATE audit_logs SET action = 'tampered' WHERE "organizationId" = ${A.organizationId}::uuid`;
+      }),
+    ).rejects.toThrow(/append-only|not allowed|immutable/i);
+  });
+
+  it('migrations run as a non-superuser schema owner that is itself bound by RLS', async () => {
+    const [role] = await ownerDb.$queryRaw<{ rolsuper: boolean; rolbypassrls: boolean; rolcreatedb: boolean; rolcreaterole: boolean }[]>`
+      SELECT rolsuper, rolbypassrls, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = current_user`;
+    expect(role).toEqual({ rolsuper: false, rolbypassrls: false, rolcreatedb: false, rolcreaterole: false });
+    const [owner] = await ownerDb.$queryRaw<{ owner: string; me: string }[]>`
+      SELECT tableowner AS owner, current_user AS me FROM pg_tables WHERE schemaname = 'public' AND tablename = 'cases'`;
+    expect(owner?.owner).toBe(owner?.me);
+    // FORCE ROW LEVEL SECURITY: without a tenant context the owner sees nothing either.
+    expect(await ownerDb.case.count()).toBe(0);
+    // The runtime role owns nothing (table owners would be able to disable RLS).
+    const [appOwned] = await app.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM pg_class WHERE relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)`;
+    expect(Number(appOwned?.n)).toBe(0);
   });
 
   it('the runtime role cannot touch migrations or the permission catalog', async () => {

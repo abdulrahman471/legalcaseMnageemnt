@@ -17,8 +17,11 @@ export function buildTestEnv(): Record<string, string> {
   if (!appUrl || !ownerUrl) {
     throw new Error('TEST_DATABASE_URL and TEST_DIRECT_DATABASE_URL must be set (see .env.example)');
   }
-  if (!/lexflow_test|_test\b|test/i.test(new URL(appUrl).pathname)) {
-    throw new Error(`Refusing to run tests against a non-test database: ${new URL(appUrl).pathname}`);
+  // Both the runtime and the migration connection must target a test database.
+  for (const url of [appUrl, ownerUrl]) {
+    if (!/test/i.test(new URL(url).pathname)) {
+      throw new Error(`Refusing to run tests against a non-test database: ${new URL(url).pathname}`);
+    }
   }
 
   return {
