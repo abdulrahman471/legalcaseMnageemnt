@@ -99,10 +99,10 @@ Built in this phase (see `docs/architecture/DOCUMENT_INTELLIGENCE.md`). Reviewed
 | ID | Sev | Finding | Status |
 |---|---|---|---|
 | RET-04/05/06 | P1 | Retention policy, legal hold, erasure: columns exist (`retentionDays`, `retentionUntil`) but no code | NOT_IMPLEMENTED |
-| UNASSIGN-01 | P2 | Unassign can remove the only LEAD or the caller's own access | IMPLEMENTED_UNVERIFIED (bug open) |
-| CASE-CLIENT | P2 | Changing a case's primary client leaves documents on the old client | BROKEN (data drift) |
+| UNASSIGN-01 | P2 | Unassign can remove the only LEAD or the caller's own access | VERIFIED_COMPLETE: lead kept while others remain; self-removal without `cases:read_all` refused (`cases.service.ts`, `workflow-fixes.test.ts`) |
+| CASE-CLIENT | P2 | Changing a case's primary client leaves documents on the old client | VERIFIED_COMPLETE: matter documents move to the new client, client-only documents stay; count recorded on the timeline event (`workflow-fixes.test.ts`) |
 | HEAR-PART | P2 | No UI for hearing participants/attendance; `setAttendance` not audited | PARTIALLY_IMPLEMENTED |
-| TASK-ARCH | P2 | Tasks on archived/closed cases remain editable | BROKEN (minor) |
+| TASK-ARCH | P2 | Tasks on archived/closed cases remain editable | VERIFIED_COMPLETE: archived matter → task edit, move, delete, comment and create refused (422); closed-not-archived stays editable on purpose (post-closure work) (`workflow-fixes.test.ts`) |
 | SEARCH-ERR | P3 | Global search showed "No matches" on 403/500 | IMPLEMENTED_UNVERIFIED: error message added (`GlobalSearch.tsx`); typecheck only, not browser-tested |
 | TEAM-09 | P2 | Invite dialog filtered `'OWNER'` (key is `ORG_OWNER`), and a Branch Manager got 403 on `/roles`, so they could not invite anyone from the UI | VERIFIED_COMPLETE (API): new `GET /roles/assignable` (`users:invite`) returns only roles the member may give; the invite dialog uses it. Test in `privilege-escalation.test.ts`; UI not browser-tested |
 | ORG-02 | P2 | No onboarding wizard | NOT_IMPLEMENTED |

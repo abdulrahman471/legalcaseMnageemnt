@@ -8,7 +8,7 @@
 
 | # | Item | Status | Evidence / blocker |
 |---|---|---|---|
-| 1 | Backend tests pass | VERIFIED_COMPLETE | 260 passed, 6 skipped (live S3), exit 0 |
+| 1 | Backend tests pass | VERIFIED_COMPLETE | 263 passed, 6 skipped (live S3) |
 | 2 | Lint and typecheck clean | VERIFIED_COMPLETE | 0 errors; both `tsc` exit 0 |
 | 3 | Frontend production build | VERIFIED_COMPLETE | exit 0 |
 | 4 | Browser E2E of core journeys | VERIFIED_COMPLETE (Edge, desktop) | 15/15 incl. matter intelligence; mobile and other browsers not run |
@@ -27,7 +27,7 @@
 
 ## 2. Must fix before real client data
 
-MFA (AUTH-12), retention/legal hold (RET-04/05/06), CASE-CLIENT and TASK-ARCH bugs, INT-PLAIN decision, a real AI provider review if the assistant is enabled, and running CI once. TEAM-08, AUTH-10, RBAC-09 and DOC-TX are fixed (gaps register §A).
+MFA (AUTH-12), retention/legal hold (RET-04/05/06), INT-PLAIN decision, a real AI provider review if the assistant is enabled, and running CI once. TEAM-08, AUTH-10, RBAC-09 and DOC-TX are fixed (gaps register §A).
 
 ## 3. Approvals needed from you
 

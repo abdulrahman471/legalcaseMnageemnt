@@ -15,6 +15,7 @@ import { pageMeta } from '../../shared/validation';
 import { auditService } from '../audit/audit.service';
 import { clientsService } from '../clients/clients.service';
 import { courtsService } from '../courts/courts.service';
+import { documentsRepository } from '../documents/documents.repository';
 import { lawyersService } from '../lawyers/lawyers.service';
 import { notificationsService } from '../notifications/notifications.service';
 import { organizationsService } from '../organizations/organizations.service';
@@ -318,6 +319,8 @@ export const casesService = {
         if (!lifecycle.stages.some((s) => s.key === before.stage)) data.stage = lifecycle.stages[0]!.key;
       }
       const updated = await casesRepository.update(scope, id, data);
+      const clientChanged = !!body.primaryClientId && body.primaryClientId !== before.primaryClientId;
+      const documentsMoved = clientChanged ? await documentsRepository.relinkCaseClient(scope, id, before.primaryClientId, body.primaryClientId!) : 0;
 
       const changed = (Object.keys(body) as (keyof UpdateCaseBody)[]).filter(
         (k) => body[k] !== undefined && JSON.stringify(body[k]) !== JSON.stringify(before[k as keyof typeof before]),
@@ -337,6 +340,7 @@ export const casesService = {
         if (others.length) {
           await casesService.recordEvent(scope, actor.auth.userId, id, 'CASE_UPDATED', `Case details updated (${others.join(', ')})`, {
             fields: others,
+            ...(clientChanged ? { documentsMoved } : {}),
           });
         }
         await auditService.record(scope, actor, { action: 'case.update', resourceType: 'Case', resourceId: id, before, after: updated });
@@ -584,6 +588,14 @@ export const casesService = {
       await casesService.assertCaseAccess(scope, actor.auth, caseId, { write: true });
       const assignment = await casesRepository.findAssignment(scope, caseId, assignmentId);
       if (!assignment) throw notFound('Assignment');
+      // UNASSIGN-01: a matter with a team keeps a lead, and nobody removes their own only way in.
+      const others = (await casesRepository.activeAssignments(scope, caseId)).filter((a) => a.id !== assignmentId);
+      if (assignment.assignmentRole === 'LEAD' && others.length > 0) {
+        throw unprocessable('Assign another advocate as lead first (this one then becomes assisting), then remove them.');
+      }
+      if (assignment.lawyerId === actor.auth.lawyerProfileId && !actor.auth.permissions.has('cases:read_all')) {
+        throw unprocessable('Removing yourself would end your access to this matter. Ask a colleague who can see all matters, or hand it over.');
+      }
       await casesRepository.updateAssignment(scope, assignmentId, { unassignedAt: new Date() });
       await casesService.recordEvent(
         scope,

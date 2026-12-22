@@ -63,6 +63,18 @@ async function loadVisible(scope: TenantScope, auth: MemberAuth, id: string): Pr
   return t;
 }
 
+/**
+ * Tasks on an archived matter are read-only, like the matter itself (TASK-ARCH). A closed but not
+ * archived matter keeps its tasks editable on purpose: certified copies, fees and hand-back follow closure.
+ */
+async function loadWritable(scope: TenantScope, auth: MemberAuth, id: string): Promise<TaskRow> {
+  const t = await loadVisible(scope, auth, id);
+  if (t.caseId && (await tasksRepository.caseIsArchived(scope, t.caseId))) {
+    throw unprocessable('This task belongs to an archived case, which is read-only. Restore the case first.');
+  }
+  return t;
+}
+
 /** Assignment rule: anyone may take a task themselves; assigning others needs tasks:read_all (team leads). */
 async function resolveAssignee(scope: TenantScope, auth: MemberAuth, assigneeId: string | null): Promise<string | null> {
   if (!assigneeId) return null;
@@ -172,7 +184,7 @@ export const tasksService = {
 
   update: (actor: Actor, id: string, body: UpdateTaskBody) =>
     withTenant(actor.auth.organizationId, async (scope) => {
-      const before = await loadVisible(scope, actor.auth, id);
+      const before = await loadWritable(scope, actor.auth, id);
       const caseRef = body.caseId !== undefined ? await resolveCase(scope, actor.auth, body.caseId) : undefined;
       const assigneeChanged = body.assigneeId !== undefined && body.assigneeId !== before.assigneeId;
       const assigneeId = assigneeChanged ? await resolveAssignee(scope, actor.auth, body.assigneeId ?? null) : undefined;
@@ -202,7 +214,7 @@ export const tasksService = {
   /** Kanban move. Completing a task is blocked while any prerequisite is unfinished. */
   move: (actor: Actor, id: string, body: MoveTaskBody) =>
     withTenant(actor.auth.organizationId, async (scope) => {
-      const before = await loadVisible(scope, actor.auth, id);
+      const before = await loadWritable(scope, actor.auth, id);
       if (body.status === 'DONE' && before.status !== 'DONE') {
         const open = await tasksRepository.openPrerequisites(scope, id);
         if (open.length > 0) {
@@ -247,7 +259,7 @@ export const tasksService = {
 
   remove: (actor: Actor, id: string) =>
     withTenant(actor.auth.organizationId, async (scope) => {
-      const t = await loadVisible(scope, actor.auth, id);
+      const t = await loadWritable(scope, actor.auth, id);
       if (t.createdById !== actor.auth.userId && !can(actor.auth, 'tasks:read_all')) {
         throw forbidden('Only the creator or a team lead can delete this task');
       }
@@ -259,7 +271,7 @@ export const tasksService = {
 
   addDependency: (actor: Actor, id: string, dependsOnTaskId: string) =>
     withTenant(actor.auth.organizationId, async (scope) => {
-      const task = await loadVisible(scope, actor.auth, id);
+      const task = await loadWritable(scope, actor.auth, id);
       const prereq = await loadVisible(scope, actor.auth, dependsOnTaskId);
       if (task.id === prereq.id) throw unprocessable('A task cannot depend on itself');
       if (await tasksRepository.dependencyExists(scope, id, dependsOnTaskId)) throw unprocessable('This dependency already exists');
@@ -276,7 +288,7 @@ export const tasksService = {
 
   removeDependency: (actor: Actor, id: string, dependencyId: string) =>
     withTenant(actor.auth.organizationId, async (scope) => {
-      await loadVisible(scope, actor.auth, id);
+      await loadWritable(scope, actor.auth, id);
       const dep = await tasksRepository.findDependency(scope, id, dependencyId);
       if (!dep) throw notFound('Dependency');
       await tasksRepository.removeDependency(scope, dependencyId);
@@ -291,7 +303,7 @@ export const tasksService = {
 
   addComment: (actor: Actor, id: string, body: string) =>
     withTenant(actor.auth.organizationId, async (scope) => {
-      const task = await loadVisible(scope, actor.auth, id);
+      const task = await loadWritable(scope, actor.auth, id);
       const comment = await tasksRepository.addComment(scope, id, actor.auth.userId, body);
       const recipients = new Set([task.assigneeId, task.createdById].filter((u): u is string => !!u));
       for (const userId of recipients) {

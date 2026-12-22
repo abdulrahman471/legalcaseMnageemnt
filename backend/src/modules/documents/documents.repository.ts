@@ -28,6 +28,15 @@ export const deletedDocumentInclude = {
 } satisfies Prisma.DocumentInclude;
 
 export const documentsRepository = {
+  /** CASE-CLIENT: a matter's documents follow its primary client when that client changes. */
+  relinkCaseClient: async (scope: TenantScope, caseId: string, fromClientId: string, toClientId: string) =>
+    (
+      await scope.db.document.updateMany({
+        where: { organizationId: scope.organizationId, caseId, clientId: fromClientId },
+        data: { clientId: toClientId },
+      })
+    ).count,
+
   /** Whether the client has a matter matching `caseWhere` (same rule as client-only document reads). */
   async clientHasCase(scope: TenantScope, clientId: string, caseWhere: Prisma.CaseWhereInput): Promise<boolean> {
     const n = await scope.db.client.count({

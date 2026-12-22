@@ -40,6 +40,9 @@ export const tasksRepository = {
       take: 200,
     }),
 
+  caseIsArchived: async (scope: TenantScope, caseId: string) =>
+    (await scope.db.case.count({ where: { id: caseId, organizationId: scope.organizationId, archivedAt: { not: null } } })) > 0,
+
   findVisible: (scope: TenantScope, id: string, access: Prisma.TaskWhereInput) =>
     scope.db.task.findFirst({ where: live(scope, { AND: [access, { id }] }), include: taskInclude }),
 

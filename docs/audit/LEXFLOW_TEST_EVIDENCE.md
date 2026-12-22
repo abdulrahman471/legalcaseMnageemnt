@@ -8,7 +8,7 @@ All rows were run after the last code change of this phase (the intelligence rev
 
 | # | Check | Command | Database | Result |
 |---|---|---|---|---|
-| 1 | Backend integration suite | `pnpm --filter @lexflow/backend test` | `lexflow_test` (11/11 migrations) | 28 files: 27 passed, 1 skipped · tests: **260 passed, 6 skipped (266)** · 111 s · exit 0 |
+| 1 | Backend integration suite | `pnpm --filter @lexflow/backend test` | `lexflow_test` (11/11 migrations) | 28 files: 27 passed, 1 skipped · **260 passed, 6 skipped (266)** · exit 0. After the workflow fixes (`workflow-fixes.test.ts`): 29 files: 28 passed, 1 skipped · **263 passed, 6 skipped (269)**; typecheck and lint re-run clean |
 | 2 | Lint | `pnpm lint` | — | exit 0 · 0 errors · 6 warnings (react-hook-form vs React Compiler, known, unchanged) |
 | 3 | Typecheck (shared, backend, frontend) | `pnpm typecheck` | — | exit 0 |
 | 4 | Frontend build | `pnpm --filter @lexflow/frontend build` | — | exit 0 (largest chunk `index` 730 kB / 228 kB gzip) |

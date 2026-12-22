@@ -13,16 +13,16 @@
 
 ## 1. Features actually implemented
 
-**Totals.** 139 API operations, 18 frontend feature areas, 28 backend test files, 15 E2E journeys.
+**Totals.** 139 API operations, 18 frontend feature areas, 29 backend test files, 15 E2E journeys.
 
 | Area | Implemented | Status |
 |---|---|---|
 | Sign-in and account | Login, refresh-token rotation, logout, password reset and change, lockout, rate limits, email verification with a grace period, invitations (accept, resend, revoke) | VERIFIED_COMPLETE (no MFA) |
 | Firm, roles and team | Firm profile, 10 system roles plus custom roles, grant-subset rule, role sync for existing firms, team profiles, workload, advocate handover | VERIFIED_COMPLETE |
 | Clients | CRUD, individual or organisation, duplicate check, PAN encrypted (AES-256-GCM, masked, audited reveal), consent flag | VERIFIED_COMPLETE |
-| Matters (cases) | CRUD, CNR, court/hall/bench, parties, team assignment, status lifecycle, closure checklist, archive, notes, timeline, duplicate-CNR warning | VERIFIED_COMPLETE (with UNASSIGN-01, CASE-CLIENT open, §3) |
+| Matters (cases) | CRUD, CNR, court/hall/bench, parties, team assignment, status lifecycle, closure checklist, archive, notes, timeline, duplicate-CNR warning | VERIFIED_COMPLETE |
 | Hearings | Scheduling, double-booking guard with override reason, outcomes, adjournment (next date or "awaited"), daily cause-list board, calendar, `.ics` export | VERIFIED_COMPLETE (participant UI partial) |
-| Tasks | CRUD, assignee must have matter access, due dates, events | VERIFIED_COMPLETE (TASK-ARCH open) |
+| Tasks | CRUD, assignee must have matter access, due dates, events | VERIFIED_COMPLETE (archived matters read-only) |
 | Documents | Upload with signature/MIME checks and optional ClamAV, private/team/client visibility, versions, download log, delete/restore, local or S3 storage | VERIFIED_COMPLETE |
 | Matter intelligence (new) | TXT/DOCX text extraction in an isolated worker, page/section search, chronology from records and documents, record check, document Q&A with page citations, advocate approval of AI answers | VERIFIED_COMPLETE for TXT/DOCX with a fake AI provider; PDF/OCR BLOCKED |
 | Matter assistant (records) | Drafts (summary, client update, hearing prep) with record citations, pseudonymised names, audit without text | IMPLEMENTED_UNVERIFIED with a real model (off by default; no key) |
@@ -51,9 +51,7 @@ The AI answer flows run end to end in API tests only, with a fake provider. They
 
 | ID | Problem | Status |
 |---|---|---|
-| CASE-CLIENT | Changing a matter's primary client leaves its documents on the old client | BROKEN (data drift) |
-| TASK-ARCH | Tasks on archived or closed matters can still be edited | BROKEN (minor) |
-| UNASSIGN-01 | Unassigning can remove the only lead advocate, or the caller's own access | Bug open |
+| CASE-CLIENT, TASK-ARCH, UNASSIGN-01 | Fixed after this report was first written, with `workflow-fixes.test.ts` (3 tests) | VERIFIED_COMPLETE |
 | HEAR-PART | No UI for hearing participants or attendance; attendance changes are not audited | PARTIALLY_IMPLEMENTED |
 | SEARCH-ERR | The global-search error message is typechecked but not browser-tested | IMPLEMENTED_UNVERIFIED |
 | INT-BACKFILL | Documents uploaded before the intelligence migrations are not queued automatically; no bulk back-fill script exists | PARTIALLY_IMPLEMENTED |
@@ -111,7 +109,7 @@ All new migrations were reviewed by `migration-reviewer`. Locks, grants, RLS and
 
 | Suite | Result |
 |---|---|
-| Backend unit + integration (Vitest) | 28 files (27 passed, 1 skipped) · **260 passed, 6 skipped (266)** · exit 0. The 6 skipped tests need a live S3 endpoint |
+| Backend unit + integration (Vitest) | 29 files (28 passed, 1 skipped) · **263 passed, 6 skipped (269)** (after the workflow fixes; 260/266 before). The 6 skipped tests need a live S3 endpoint |
 | End-to-end (Playwright, Edge) | **15/15 passed** (2.0 min) |
 | Typecheck (shared, backend, frontend) | exit 0 |
 | Lint | 0 errors, 6 known warnings |
