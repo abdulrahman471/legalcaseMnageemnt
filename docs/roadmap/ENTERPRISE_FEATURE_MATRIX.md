@@ -1,4 +1,4 @@
-# LEXFLOW — Enterprise Feature Matrix (50 capabilities)
+# LEXFLOW — Enterprise Feature Matrix (capabilities 1–50; 51–110 in [EXTENDED_CAPABILITIES_51_110.md](EXTENDED_CAPABILITIES_51_110.md))
 
 > **Status date:** 2026-12-22 (updated after the document-intelligence work). Branch `feat/release-1-mvp`, uncommitted working tree. Assessed by reading code, schema, tests and docs; the test runs behind it are in [LEXFLOW_TEST_EVIDENCE.md](../audit/LEXFLOW_TEST_EVIDENCE.md).
 >
