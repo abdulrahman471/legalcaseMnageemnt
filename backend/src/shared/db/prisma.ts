@@ -1,5 +1,57 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { type Prisma, PrismaClient } from '@prisma/client';
 import { config } from '../../config/env';
+import { logger } from '../../config/logger';
+
+interface OpenTransaction {
+  kind: 'tenant' | 'system';
+  /** Work that must wait until the transaction has committed (emails). Dropped on rollback. */
+  afterCommit: Array<() => Promise<void>>;
+}
+
+/** Marks code running inside withTenant()/withSystem(), so network calls there can be caught. */
+const openTransaction = new AsyncLocalStorage<OpenTransaction>();
+
+/**
+ * Project rule: never hold a database transaction open across a network call (storage, AI provider,
+ * malware scanner). Fails loudly in development and tests; logs in production rather than break a request.
+ */
+export function assertNoOpenTransaction(operation: string): void {
+  const kind = openTransaction.getStore()?.kind;
+  if (!kind) return;
+  const message = `${operation} was called inside a ${kind} database transaction`;
+  if (config.isProduction) logger.error({ operation, kind }, message);
+  else throw new Error(message);
+}
+
+/**
+ * Runs `task` once the surrounding withTenant()/withSystem() transaction has committed, or at once
+ * when there is none. A rolled-back transaction drops its tasks, so nothing is announced (for
+ * example by email) that the database did not keep. Failures are logged, never thrown: the
+ * transaction has already committed and the caller's response must not depend on them.
+ */
+export async function runAfterCommit(task: () => Promise<void>): Promise<void> {
+  const open = openTransaction.getStore();
+  if (open) {
+    open.afterCommit.push(task);
+    return;
+  }
+  await task();
+}
+
+async function inTransaction<T>(kind: OpenTransaction['kind'], run: (state: OpenTransaction) => Promise<T>): Promise<T> {
+  const state: OpenTransaction = { kind, afterCommit: [] };
+  const result = await run(state);
+  // Committed. Run the deferred work outside the transaction, so the connection is already free.
+  for (const task of state.afterCommit) {
+    try {
+      await openTransaction.exit(task);
+    } catch (err) {
+      logger.error({ err }, 'After-commit task failed');
+    }
+  }
+  return result;
+}
 
 /**
  * Single PrismaClient for the process. It connects as the NON-superuser runtime role, so
@@ -47,10 +99,14 @@ export async function withTenant<T>(organizationId: string, fn: (scope: TenantSc
     // A missing tenant context is a programming error, never a reason to run unscoped.
     throw new Error('withTenant() requires a valid organizationId');
   }
-  return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT set_config('app.tenant_id', ${organizationId}, true)`;
-    return fn({ db: tx, organizationId });
-  });
+  return inTransaction('tenant', (state) =>
+    prisma.$transaction(async (tx) =>
+      openTransaction.run(state, async () => {
+        await tx.$executeRaw`SELECT set_config('app.tenant_id', ${organizationId}, true)`;
+        return fn({ db: tx, organizationId });
+      }),
+    ),
+  );
 }
 
 /**
@@ -59,8 +115,12 @@ export async function withTenant<T>(organizationId: string, fn: (scope: TenantSc
  * for the signed-in user). Every use must still filter explicitly by the authenticated user / token.
  */
 export async function withSystem<T>(fn: (db: Db) => Promise<T>): Promise<T> {
-  return systemPrisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT set_config('app.rls_bypass', 'on', true)`;
-    return fn(tx);
-  });
+  return inTransaction('system', (state) =>
+    systemPrisma.$transaction(async (tx) =>
+      openTransaction.run(state, async () => {
+        await tx.$executeRaw`SELECT set_config('app.rls_bypass', 'on', true)`;
+        return fn(tx);
+      }),
+    ),
+  );
 }

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { LAWYER_AVAILABILITY } from '@lexflow/shared';
-import { booleanQuery, optionalText, searchQuery, text, uuid } from '../../shared/validation';
+import { booleanQuery, optionalText, optionalUuid, searchQuery, text, uuid } from '../../shared/validation';
 
 const barEnrollment = () =>
   optionalText(40)
@@ -45,6 +45,9 @@ export type UpdateStaffBody = z.infer<typeof updateStaffBody>;
 export const listStaffQuery = z.object({ includeInactive: booleanQuery() });
 
 /** BL-R1-07: bulk reassignment of an advocate's open work to another advocate. */
+export const handoverPreviewQuery = z.object({ toLawyerId: optionalUuid() });
+export type HandoverPreviewQuery = z.infer<typeof handoverPreviewQuery>;
+
 export const handoverBody = z
   .object({
     toLawyerId: uuid(),

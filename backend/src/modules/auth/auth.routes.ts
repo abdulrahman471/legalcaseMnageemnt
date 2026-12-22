@@ -1,5 +1,5 @@
 import type { RequestHandler } from 'express';
-import { authRateLimit, refreshRateLimit, requireCsrf } from '../../middleware/security';
+import { accountRateLimit, authRateLimit, refreshRateLimit, requireCsrf } from '../../middleware/security';
 import { verifyAccessToken } from '../../shared/security/crypto';
 import { createModuleRouter } from '../../shared/http/router';
 import { idParams } from '../../shared/validation';
@@ -134,6 +134,7 @@ r.post(
   {
     summary: 'Change password; signs out other devices',
     auth: 'user',
+    before: [accountRateLimit],
     body: changePasswordBody,
     successStatus: 200,
   },
@@ -141,7 +142,7 @@ r.post(
 );
 r.post(
   '/resend-verification',
-  { summary: 'Resend the email verification link', auth: 'user', successStatus: 200 },
+  { summary: 'Resend the email verification link', auth: 'user', before: [accountRateLimit], successStatus: 200 },
   authController.resendVerification,
 );
 r.get('/sessions', { summary: 'List my active sessions', auth: 'user' }, authController.sessions);

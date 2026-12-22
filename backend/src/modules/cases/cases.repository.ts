@@ -38,6 +38,25 @@ export const caseDetailInclude = {
 } satisfies Prisma.CaseInclude;
 
 export const casesRepository = {
+  /** The permission keys and advocate profile of an ACTIVE member, for checks on someone other than the caller. */
+  memberAccessProfile: (scope: TenantScope, userId: string) =>
+    scope.db.organizationMembership.findFirst({
+      where: { userId, organizationId: scope.organizationId, status: 'ACTIVE' },
+      select: {
+        role: { select: { permissions: { select: { permission: { select: { key: true } } } } } },
+        lawyerProfile: { select: { id: true, isActive: true } },
+      },
+    }),
+
+  /** Matters an advocate is currently assigned to. */
+  activeCaseIds: async (scope: TenantScope, lawyerId: string) =>
+    (await scope.db.caseLawyer.findMany({ where: { lawyerId, unassignedAt: null, organizationId: scope.organizationId }, select: { caseId: true } })).map(
+      (r) => r.caseId,
+    ),
+
+  isActiveOnCase: async (scope: TenantScope, caseId: string, lawyerId: string) =>
+    (await scope.db.caseLawyer.count({ where: { caseId, lawyerId, unassignedAt: null, organizationId: scope.organizationId } })) > 0,
+
   async list(scope: TenantScope, q: ListCasesQuery, access: Prisma.CaseWhereInput, lawyerProfileId: string | null) {
     const where: Prisma.CaseWhereInput = {
       AND: [

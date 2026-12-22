@@ -10,9 +10,10 @@ import {
 } from '@lexflow/shared';
 import { logger } from '../../config/logger';
 import { AiProviderError, type DraftOutput, type DraftProvider } from '../../shared/ai/provider';
+import { unmatchedFigures } from '../../shared/ai/figures';
 import { Pseudonymiser, type PseudonymEntry } from '../../shared/ai/pseudonymise';
 import { getDraftProvider } from '../../shared/ai/registry';
-import { withTenant } from '../../shared/db/prisma';
+import { assertNoOpenTransaction, withTenant } from '../../shared/db/prisma';
 import { AppError, forbidden, notFound } from '../../shared/errors';
 import { formatIstDate, formatIstDateTime } from '../../shared/format';
 import { can, type Actor } from '../../shared/http/context';
@@ -29,7 +30,7 @@ import {
   type AiNoteRow,
   type AiTaskRow,
 } from './ai.repository';
-import type { AiDraftDto, AiSettingsDto, AiStatusDto, DraftKind, DraftPoint, DraftSection, DraftSource } from './ai.types';
+import type { AiDraftDto, AiSettingsDto, AiStatusDto, DraftKind, DraftPoint, DraftSection, DraftSource, DraftSourceType } from './ai.types';
 import type { AiSettingsBody, DraftBody } from './ai.validation';
 
 export const AI_DISCLAIMER =
@@ -64,7 +65,7 @@ interface BuiltPrompt {
 }
 
 /** Text from the database is data. Angle brackets are swapped so it cannot close or open a tag. */
-const clean = (value: string | null | undefined, max: number): string | null => {
+export const clean = (value: string | null | undefined, max: number): string | null => {
   if (!value) return null;
   const text = value.replace(/</g, '‹').replace(/>/g, '›').replace(/\s+/g, ' ').trim();
   if (!text) return null;
@@ -122,8 +123,35 @@ const TASKS: Record<DraftKind, (hearingKey: string | null) => string> = {
     ].join('\n'),
 };
 
+/**
+ * Timeline titles are free text written at the time (party names, advocate names, task titles), so
+ * a removed or renamed party would slip past the pseudonymiser. Only system-worded event types keep
+ * their title; every other event is described by its type alone.
+ */
+const EVENT_TITLE_SAFE = new Set([
+  'CASE_CREATED', 'CASE_UPDATED', 'CASE_ARCHIVED', 'CASE_RESTORED', 'STATUS_CHANGED', 'STAGE_CHANGED',
+  'HEARING_SCHEDULED', 'HEARING_RESCHEDULED', 'HEARING_CANCELLED', 'HEARING_OUTCOME', 'NEXT_DATE_AWAITED', 'REFERENCE_ADDED',
+]);
+/**
+ * These titles end with a typed reason ("Hearing adjourned — <reason>"), which can name people or
+ * carry internal remarks: only the fixed wording before the dash is kept.
+ */
+const EVENT_TITLE_PREFIX_ONLY = new Set(['HEARING_OUTCOME', 'HEARING_CANCELLED']);
+const eventLabel = (e: { eventType: string; title: string }) => {
+  if (!EVENT_TITLE_SAFE.has(e.eventType)) return e.eventType.toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+  return EVENT_TITLE_PREFIX_ONLY.has(e.eventType) ? e.title.split(' — ')[0]!.trim() : e.title;
+};
+
+/**
+ * Kinds written for the client: internal working detail stays out of the prompt entirely. They get
+ * no notes, tasks, case description or adjournment reasons, only client-visible documents, and only
+ * case and hearing events from the timeline.
+ */
+export const CLIENT_FACING: ReadonlySet<DraftKind> = new Set<DraftKind>(['client_update']);
+
 export function buildPrompt(ctx: MatterContext, kind: DraftKind): BuiltPrompt {
   const { kase } = ctx;
+  const forClient = CLIENT_FACING.has(kind);
   const sources: DraftSource[] = [];
   const records: string[] = [];
 
@@ -173,7 +201,7 @@ export function buildPrompt(ctx: MatterContext, kind: DraftKind): BuiltPrompt {
       ['Filing date', kase.filingDate ? formatIstDate(kase.filingDate) : null],
       ['Next hearing', kase.nextHearingDate ? formatIstDateTime(kase.nextHearingDate) : null],
       ['Closed on', kase.closedAt ? formatIstDate(kase.closedAt) : null],
-      ['Description', clean(kase.description, FIELD_CHARS.long)],
+      ['Description', forClient ? null : clean(kase.description, FIELD_CHARS.long)],
     ],
   );
 
@@ -211,14 +239,14 @@ export function buildPrompt(ctx: MatterContext, kind: DraftKind): BuiltPrompt {
         ['Purpose', clean(h.purpose, FIELD_CHARS.medium)],
         ['Outcome', clean(h.outcomeSummary, FIELD_CHARS.long)],
         ['Order summary', clean(h.orderSummary, FIELD_CHARS.long)],
-        ['Adjournment reason', clean(h.adjournmentReason, FIELD_CHARS.medium)],
+        ['Adjournment reason', forClient ? null : clean(h.adjournmentReason, FIELD_CHARS.medium)],
         ['Next date given', h.nextHearingDate ? formatIstDate(h.nextHearingDate) : null],
       ],
     );
     if (h.id === ctx.targetHearingId) hearingKey = key;
   });
 
-  ctx.tasks.forEach((t, i) =>
+  (forClient ? [] : ctx.tasks).forEach((t, i) =>
     add(
       { type: 'task', id: t.id, label: t.title, date: t.dueDate?.toISOString() ?? null },
       'T',
@@ -248,7 +276,7 @@ export function buildPrompt(ctx: MatterContext, kind: DraftKind): BuiltPrompt {
     ),
   );
 
-  ctx.documents.forEach((d, i) =>
+  ctx.documents.filter((d) => !forClient || d.visibility === 'CLIENT_VISIBLE').forEach((d, i) =>
     add(
       { type: 'document', id: d.id, label: d.title, date: d.createdAt.toISOString() },
       'D',
@@ -263,15 +291,18 @@ export function buildPrompt(ctx: MatterContext, kind: DraftKind): BuiltPrompt {
     ),
   );
 
-  [...ctx.events].reverse().forEach((e, i) =>
-    add(
-      { type: 'event', id: e.id, label: e.title, date: e.occurredAt.toISOString() },
-      'E',
-      i + 1,
-      { type: 'event', date: formatIstDate(e.occurredAt) },
-      [['Event', clean(e.title, FIELD_CHARS.short)]],
-    ),
-  );
+  [...ctx.events]
+    .reverse()
+    .filter((e) => !forClient || EVENT_TITLE_SAFE.has(e.eventType))
+    .forEach((e, i) =>
+      add(
+        { type: 'event', id: e.id, label: eventLabel(e), date: e.occurredAt.toISOString() },
+        'E',
+        i + 1,
+        { type: 'event', date: formatIstDate(e.occurredAt) },
+        [['Event', clean(eventLabel(e), FIELD_CHARS.short)]],
+      ),
+    );
 
   const prompt = [
     '<matter>',
@@ -294,12 +325,22 @@ export function buildPrompt(ctx: MatterContext, kind: DraftKind): BuiltPrompt {
 
 const cap = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
 
-export function verifyDraft(output: DraftOutput, sources: DraftSource[], pseudonymiser: Pseudonymiser) {
+export interface VerifyOptions {
+  /** A point counts as supported only if it cites at least one source of these types. */
+  requireTypes?: DraftSourceType[];
+  /** Text sent for each key: dates and figures in a point must appear in the text it cites. */
+  sourceText?: Map<string, string>;
+}
+
+export function verifyDraft(output: DraftOutput, sources: DraftSource[], pseudonymiser: Pseudonymiser, opts: VerifyOptions = {}) {
   const byKey = new Map(sources.map((s) => [s.key.toUpperCase(), s]));
   const warnings: string[] = [];
   let unknownCitations = 0;
   let unsupportedPoints = 0;
+  let uncertainPoints = 0;
+  let figuresUnmatched = 0;
   let truncated = false;
+  const textOf = (keys: string[]) => keys.map((k) => opts.sourceText?.get(k) ?? '').join('\n');
   const restore = (s: string, max: number) => pseudonymiser.unmask(cap(s.trim(), max));
 
   if (output.sections.length > OUTPUT_LIMITS.sections) truncated = true;
@@ -312,9 +353,15 @@ export function verifyDraft(output: DraftOutput, sources: DraftSource[], pseudon
         const keys = [...new Set(p.sources.map((k) => k.trim().toUpperCase()).filter(Boolean))];
         const cited = keys.map((k) => byKey.get(k)).filter((s): s is DraftSource => !!s);
         unknownCitations += keys.length - cited.length;
-        const unsupported = cited.length === 0;
+        const unsupported = opts.requireTypes ? !cited.some((c) => opts.requireTypes!.includes(c.type)) : cited.length === 0;
         if (unsupported) unsupportedPoints += 1;
-        return { text: restore(p.text, OUTPUT_LIMITS.textChars), sources: cited, uncertain: p.uncertain, unsupported };
+        let uncertain = p.uncertain;
+        if (opts.sourceText && !unsupported && unmatchedFigures(p.text, textOf(cited.map((c) => c.key))).length > 0) {
+          figuresUnmatched += 1;
+          uncertain = true;
+        }
+        if (uncertain) uncertainPoints += 1;
+        return { text: restore(p.text, OUTPUT_LIMITS.textChars), sources: cited, uncertain, unsupported };
       });
     return { heading: restore(section.heading, 120), points };
   });
@@ -336,6 +383,16 @@ export function verifyDraft(output: DraftOutput, sources: DraftSource[], pseudon
         : `The assistant cited ${unknownCitations} records that do not exist in this matter. Those references were removed.`,
     );
   }
+  if (figuresUnmatched > 0) {
+    warnings.push(
+      `${figuresUnmatched} point${figuresUnmatched === 1 ? ' states' : 's state'} a date or figure that is not in the text ${figuresUnmatched === 1 ? 'it cites' : 'they cite'}. ${figuresUnmatched === 1 ? 'It is' : 'They are'} marked uncertain.`,
+    );
+  }
+  let summaryUnmatched = false;
+  if (opts.sourceText && unmatchedFigures(output.summary, [...opts.sourceText.values()].join('\n')).length > 0) {
+    summaryUnmatched = true;
+    warnings.push('The summary states a date or figure that is not in any passage that was sent. Check it.');
+  }
   if (truncated) warnings.push('The draft was longer than LEXFLOW shows, so the end was left out.');
 
   return {
@@ -343,7 +400,7 @@ export function verifyDraft(output: DraftOutput, sources: DraftSource[], pseudon
     sections: sections.filter((s) => s.points.length > 0),
     openQuestions,
     warnings,
-    stats: { unknownCitations, unsupportedPoints, truncated },
+    stats: { unknownCitations, unsupportedPoints, uncertainPoints, figuresUnmatched, summaryUnmatched, truncated },
   };
 }
 
@@ -351,7 +408,7 @@ export function verifyDraft(output: DraftOutput, sources: DraftSource[], pseudon
 // Service
 // ---------------------------------------------------------------------------------------------
 
-const PROVIDER_ERRORS: Record<AiProviderError['reason'], () => AppError> = {
+export const PROVIDER_ERRORS: Record<AiProviderError['reason'], () => AppError> = {
   refused: () => new AppError(422, 'AI_REFUSED', 'The assistant declined to draft this. Nothing was saved.'),
   incomplete: () => new AppError(502, 'AI_INCOMPLETE', 'The draft was cut off before it finished. Try again, or leave out notes to send less.'),
   invalid_output: () => new AppError(502, 'AI_INVALID_OUTPUT', 'The assistant returned an answer LEXFLOW could not check, so it was discarded. Try again.'),
@@ -360,12 +417,18 @@ const PROVIDER_ERRORS: Record<AiProviderError['reason'], () => AppError> = {
   misconfigured: () => new AppError(503, 'AI_NOT_CONFIGURED', 'The AI assistant is not set up correctly on this server. Ask your administrator.'),
 };
 
-const notConfigured = () => new AppError(503, 'AI_NOT_CONFIGURED', 'The AI assistant is not set up on this server.');
-const disabledForFirm = () => new AppError(403, 'AI_DISABLED', 'The firm owner has not switched on the AI assistant.');
+export const notConfigured = () => new AppError(503, 'AI_NOT_CONFIGURED', 'The AI assistant is not set up on this server.');
+export const disabledForFirm = () => new AppError(403, 'AI_DISABLED', 'The firm owner has not switched on the AI assistant.');
 
-const toSettingsDto = (s: { aiAssistantEnabled: boolean; aiIncludePartyNames: boolean; aiSettingsUpdatedAt: Date | null }): AiSettingsDto => ({
+const toSettingsDto = (s: {
+  aiAssistantEnabled: boolean;
+  aiIncludePartyNames: boolean;
+  aiDocumentTextEnabled: boolean;
+  aiSettingsUpdatedAt: Date | null;
+}): AiSettingsDto => ({
   enabled: s.aiAssistantEnabled,
   includePartyNames: s.aiIncludePartyNames,
+  documentTextEnabled: s.aiDocumentTextEnabled,
   updatedAt: s.aiSettingsUpdatedAt?.toISOString() ?? null,
 });
 
@@ -387,6 +450,7 @@ export const aiService = {
         serverConfigured: !!provider,
         firmEnabled: settings.aiAssistantEnabled,
         includePartyNames: settings.aiIncludePartyNames,
+        documentTextEnabled: settings.aiDocumentTextEnabled,
         canUse: !!provider && settings.aiAssistantEnabled,
         canManage,
         provider: provider?.name ?? 'none',
@@ -405,14 +469,16 @@ export const aiService = {
       const after = await aiRepository.updateSettings(scope, {
         aiAssistantEnabled: body.enabled,
         aiIncludePartyNames: body.enabled ? (body.includePartyNames ?? before.aiIncludePartyNames) : false,
+        // Switching the assistant off also withdraws consent to send document text.
+        aiDocumentTextEnabled: body.enabled ? (body.documentTextEnabled ?? before.aiDocumentTextEnabled) : false,
         updatedById: actor.auth.userId,
       });
       await auditService.record(scope, actor, {
         action: 'ai.settings_update',
         resourceType: 'Organization',
         resourceId: scope.organizationId,
-        before: { enabled: before.aiAssistantEnabled, includePartyNames: before.aiIncludePartyNames },
-        after: { enabled: after.aiAssistantEnabled, includePartyNames: after.aiIncludePartyNames },
+        before: { enabled: before.aiAssistantEnabled, includePartyNames: before.aiIncludePartyNames, documentText: before.aiDocumentTextEnabled },
+        after: { enabled: after.aiAssistantEnabled, includePartyNames: after.aiIncludePartyNames, documentText: after.aiDocumentTextEnabled },
       });
       return toSettingsDto(after);
     }),
@@ -437,7 +503,7 @@ export const aiService = {
       const canHearings = can(auth, 'hearings:read');
       if (body.kind === 'hearing_prep' && !canHearings) throw forbidden('You need permission to view hearings to prepare for one');
       const hearings = canHearings ? await aiRepository.findHearings(scope, caseId) : [];
-      if (body.hearingId && !hearings.some((h) => h.id === body.hearingId)) {
+      if (canHearings && body.hearingId && !hearings.some((h) => h.id === body.hearingId)) {
         const target = await aiRepository.findHearing(scope, caseId, body.hearingId);
         if (!target) throw notFound('Hearing');
         hearings.push(target);
@@ -446,7 +512,7 @@ export const aiService = {
 
       const [tasks, notes, documents, events] = await Promise.all([
         can(auth, 'tasks:read') ? aiRepository.findTasks(scope, caseId, taskAccessWhere(auth)) : Promise.resolve([]),
-        body.includeNotes && body.kind !== 'client_update' && can(auth, 'notes:read') ? aiRepository.findNotes(scope, caseId) : Promise.resolve([]),
+        body.includeNotes && !CLIENT_FACING.has(body.kind) && can(auth, 'notes:read') ? aiRepository.findNotes(scope, caseId) : Promise.resolve([]),
         can(auth, 'documents:read') ? aiRepository.findDocuments(scope, caseId, documentAccessWhere(auth)) : Promise.resolve([]),
         aiRepository.findEvents(scope, caseId),
       ]);
@@ -467,7 +533,8 @@ export const aiService = {
     const auditBase = {
       kind: body.kind,
       caseRef: ctx.kase.caseRef,
-      hearingId: body.hearingId ?? null,
+      // Only a hearing that was actually loaded for this matter is recorded.
+      hearingId: body.hearingId && ctx.hearings.some((h) => h.id === body.hearingId) ? body.hearingId : null,
       provider: provider.name,
       model: provider.model,
       records: built.sources.length,
@@ -477,24 +544,42 @@ export const aiService = {
     };
 
     const started = Date.now();
-    let result;
-    try {
-      result = await provider.draft({ system: built.system, prompt: built.prompt });
-    } catch (err) {
-      if (!(err instanceof AiProviderError)) throw err;
-      logger.warn({ reason: err.reason, provider: provider.name, caseId }, 'AI draft failed');
-      await withTenant(auth.organizationId, (scope) =>
+    // Every failed attempt is audited (provider errors, empty replies and unexpected exceptions), so
+    // usage reviews see each time matter data was sent out, not only the successful drafts.
+    const recordFailure = (reason: string) =>
+      withTenant(auth.organizationId, (scope) =>
         auditService.record(scope, actor, {
           action: 'ai.draft_failed',
           resourceType: 'Case',
           resourceId: caseId,
-          metadata: { ...auditBase, reason: err.reason, durationMs: Date.now() - started },
+          metadata: { ...auditBase, reason, durationMs: Date.now() - started },
         }),
-      );
-      throw PROVIDER_ERRORS[err.reason]();
+      ).catch((auditErr) => logger.error({ err: auditErr, caseId }, 'Could not audit a failed AI draft'));
+    let result;
+    try {
+      assertNoOpenTransaction('AI provider call');
+      result = await provider.draft({ system: built.system, prompt: built.prompt });
+    } catch (err) {
+      const reason = err instanceof AiProviderError ? err.reason : 'unexpected';
+      logger.warn({ reason, provider: provider.name, caseId }, 'AI draft failed');
+      await recordFailure(reason);
+      if (err instanceof AiProviderError) throw PROVIDER_ERRORS[err.reason]();
+      throw err;
     }
 
-    const checked = verifyDraft(result.output, built.sources, built.pseudonymiser);
+    let checked: ReturnType<typeof verifyDraft>;
+    try {
+      checked = verifyDraft(result.output, built.sources, built.pseudonymiser);
+    } catch (err) {
+      logger.warn({ reason: 'post_processing', provider: provider.name, caseId }, 'AI draft failed');
+      await recordFailure('post_processing');
+      throw err;
+    }
+    // A reply with nothing to show is a failure, not an empty "draft" the user has to puzzle over.
+    if (!checked.summary.trim() && checked.sections.length === 0) {
+      await recordFailure('empty_output');
+      throw PROVIDER_ERRORS.invalid_output();
+    }
 
     await withTenant(auth.organizationId, (scope) =>
       auditService.record(scope, actor, {

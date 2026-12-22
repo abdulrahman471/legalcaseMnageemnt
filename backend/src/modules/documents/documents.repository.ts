@@ -28,6 +28,14 @@ export const deletedDocumentInclude = {
 } satisfies Prisma.DocumentInclude;
 
 export const documentsRepository = {
+  /** Whether the client has a matter matching `caseWhere` (same rule as client-only document reads). */
+  async clientHasCase(scope: TenantScope, clientId: string, caseWhere: Prisma.CaseWhereInput): Promise<boolean> {
+    const n = await scope.db.client.count({
+      where: { id: clientId, organizationId: scope.organizationId, cases: { some: caseWhere } },
+    });
+    return n > 0;
+  },
+
   async list(scope: TenantScope, where: Prisma.DocumentWhereInput, q: ListDocumentsQuery) {
     const fullWhere: Prisma.DocumentWhereInput = { AND: [where, { organizationId: scope.organizationId, deletedAt: null }] };
     const [items, total] = await Promise.all([

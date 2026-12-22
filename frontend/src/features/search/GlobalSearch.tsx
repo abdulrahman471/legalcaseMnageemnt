@@ -48,7 +48,7 @@ export function GlobalSearch() {
     return () => clearTimeout(t);
   }, [q]);
 
-  const { data, isFetching } = useQuery({
+  const { data, isFetching, isError } = useQuery({
     queryKey: ['search', debounced],
     queryFn: ({ signal }) => api.get<SearchResults>('/search', { q: debounced, limit: 5 }, signal),
     enabled: open && debounced.length >= 2,
@@ -110,6 +110,8 @@ export function GlobalSearch() {
           <div className="mt-3 min-h-24" aria-live="polite">
             {debounced.length < 2 ? (
               <p className="py-6 text-center text-sm text-muted-foreground">Try a case number like “SLA/2026/0001”, a CNR, or a client name.</p>
+            ) : isError && !isFetching ? (
+              <p role="alert" className="py-6 text-center text-sm text-destructive">Search is unavailable right now. Check your connection and try again.</p>
             ) : isFetching && !data ? (
               <p className="py-6 text-center text-sm text-muted-foreground">Searching…</p>
             ) : hits.length === 0 ? (

@@ -21,7 +21,7 @@ import {
   type CaseStatus,
   type CourtReferenceType,
 } from '@lexflow/shared';
-import { AlertTriangle, Archive, ArchiveRestore, CalendarPlus, Check, Copy, Download, ExternalLink, FilePlus2, Gavel, ListPlus, Pencil, Pin, PinOff, Plus, Reply, Sparkles, Trash2, UserPlus } from 'lucide-react';
+import { AlertTriangle, Archive, ArchiveRestore, CalendarPlus, Check, Copy, Download, ExternalLink, FilePlus2, Gavel, ListPlus, Pencil, Pin, PinOff, Plus, Reply, ScanSearch, Sparkles, Trash2, UserPlus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { Link, useParams, useSearchParams } from 'react-router';
@@ -35,6 +35,7 @@ import { Checkbox, Field, Input, Select, Textarea } from '@/components/ui/form-c
 import { Dialog, DialogContent, DialogFooter, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/overlays';
 import { Avatar, Badge, Card, CardContent, CardHeader, CardTitle, Table, TBody, TD, TH, THead, TR } from '@/components/ui/surfaces';
 import { MatterAssistant } from '@/features/ai/MatterAssistant';
+import { MatterIntelligence } from '@/features/intelligence/MatterIntelligence';
 import { NeedsAttention } from '@/features/insights/NeedsAttention';
 import { api, downloadFile, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -163,6 +164,9 @@ function CaseWorkspace({ c }: { c: CaseDetail }) {
             {can('tasks:read') ? <TabsTrigger value="tasks">Tasks · {c.counts.openTasks}</TabsTrigger> : null}
             <TabsTrigger value="notes">Notes · {c.counts.notes}</TabsTrigger>
             <TabsTrigger value="timeline">Timeline</TabsTrigger>
+            <TabsTrigger value="intelligence">
+              <ScanSearch className="size-3.5" /> Intelligence
+            </TabsTrigger>
             <TabsTrigger value="assistant">
               <Sparkles className="size-3.5" /> Assistant
             </TabsTrigger>
@@ -189,6 +193,9 @@ function CaseWorkspace({ c }: { c: CaseDetail }) {
         </TabsContent>
         <TabsContent value="timeline">
           <TimelineTab caseId={c.id} />
+        </TabsContent>
+        <TabsContent value="intelligence">
+          <MatterIntelligence caseId={c.id} writable={!archived} />
         </TabsContent>
         <TabsContent value="assistant">
           <MatterAssistant caseId={c.id} writable={!archived} />

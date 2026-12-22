@@ -44,8 +44,8 @@ export function HandoverDialog(props: { open: boolean; onOpenChange: (o: boolean
 
 function HandoverDialogInner({ open, onOpenChange, lawyer }: { open: boolean; onOpenChange: (o: boolean) => void; lawyer: LawyerDetail }) {
   const qc = useQueryClient();
-  const preview = useHandoverPreview(lawyer.id, open);
   const [target, setTarget] = useState<{ id: string; label: string } | null>(null);
+  const preview = useHandoverPreview(lawyer.id, open, target?.id);
   const [formError, setFormError] = useState<string | null>(null);
   const [targetError, setTargetError] = useState<string | undefined>(undefined);
   const useTargetOptions = useMemo(() => excluding(useLawyerPickerOptions, lawyer.id), [lawyer.id]);
@@ -79,6 +79,16 @@ function HandoverDialogInner({ open, onOpenChange, lawyer }: { open: boolean; on
         r.moved.tasks ? plural(r.moved.tasks, 'task') : null,
       ].filter(Boolean);
       toast.success(`Handed over ${parts.join(', ') || 'nothing'} to ${r.to.fullName}`);
+      const kept = [
+        r.skipped.hearings ? plural(r.skipped.hearings, 'hearing') : null,
+        r.skipped.tasks ? plural(r.skipped.tasks, 'task') : null,
+      ].filter(Boolean);
+      if (kept.length) {
+        toast.warning(
+          `${kept.join(' and ')} stayed with ${r.from.fullName}: ${r.to.fullName} is not on those matters. Hand the matters over too, or assign ${r.to.fullName} to them first.`,
+          { duration: 12_000 },
+        );
+      }
       if (r.hearingClashes.length) {
         toast.warning(
           `${plural(r.hearingClashes.length, 'moved hearing')} overlap${r.hearingClashes.length === 1 ? 's' : ''} ${r.to.fullName}'s diary: ${r.hearingClashes
@@ -164,6 +174,19 @@ function HandoverDialogInner({ open, onOpenChange, lawyer }: { open: boolean; on
                   </li>
                 ))}
               </WorkGroup>
+              {target && preview.data.staysBehind && (preview.data.staysBehind.hearings > 0 || preview.data.staysBehind.tasks > 0) ? (
+                <p role="status" className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
+                  {/* The count assumes the matters move too; without them, more can stay behind. */}
+                  {cases ? '' : 'At least '}
+                  {[
+                    preview.data.staysBehind.hearings ? `${preview.data.staysBehind.hearings} hearing${preview.data.staysBehind.hearings === 1 ? '' : 's'}` : null,
+                    preview.data.staysBehind.tasks ? `${preview.data.staysBehind.tasks} task${preview.data.staysBehind.tasks === 1 ? '' : 's'}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' and ')}{' '}
+                  will stay with {lawyer.fullName}: {target.label} cannot open those matters. Assign {target.label} to them first if they should move.
+                </p>
+              ) : null}
               {hearings && !cases && preview.data.counts.hearings > 0 ? (
                 <p className="text-xs text-muted-foreground">
                   Hearings move without their matters: the new advocate will only see them if already assigned to those matters or if they have firm-wide case access.

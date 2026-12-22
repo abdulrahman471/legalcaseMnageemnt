@@ -66,6 +66,17 @@ const schema = z.object({
   STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
   STORAGE_LOCAL_DIR: z.string().default('./uploads'),
   MAX_UPLOAD_MB: z.coerce.number().min(1).max(100).default(25),
+  /**
+   * Document text extraction (matter intelligence). The API process runs the queue worker unless this
+   * is false; production can run it as a separate process instead (pnpm --filter @lexflow/backend worker).
+   */
+  EXTRACTION_WORKER_ENABLED: boolDefaultTrue,
+  EXTRACTION_POLL_MS: z.coerce.number().int().min(500).max(600_000).default(5000),
+  /** Wall-clock limit for reading one file; the isolated process is killed after it. */
+  EXTRACTION_TIMEOUT_MS: z.coerce.number().int().min(1000).max(1_800_000).default(120_000),
+  /** Heap limit of the isolated extraction process. */
+  EXTRACTION_MEMORY_MB: z.coerce.number().int().min(64).max(4096).default(512),
+  EXTRACTION_MAX_PAGES: z.coerce.number().int().min(1).max(10_000).default(1000),
   /** Days after a soft delete during which a document can still be restored from "Recently deleted". */
   DOCUMENT_RESTORE_WINDOW_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
   /** S3-compatible object storage (STORAGE_PROVIDER=s3). The bucket must stay private. */
@@ -110,6 +121,14 @@ const schema = z.object({
   /** Per-attempt timeout; the SDK retries twice on connection errors, 429 and 5xx. */
   AI_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(600_000).default(120_000),
   RATE_LIMIT_AUTH_MAX: z.coerce.number().int().min(1).default(20),
+  /** AUTH-10: hours a new account may work before its email address must be verified (0 = at once). */
+  EMAIL_VERIFICATION_GRACE_HOURS: z.coerce.number().int().min(0).max(720).default(72),
+  /**
+   * AUTH-10 rollout: the grace period never starts before this moment (ISO date-time). Set it to
+   * the deploy time so accounts that were already unverified get the full grace period instead of
+   * being shut out at once. Empty = count from each account's creation.
+   */
+  EMAIL_VERIFICATION_ENFORCED_FROM: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.date().optional()),
   RATE_LIMIT_API_MAX: z.coerce.number().int().min(1).default(600),
 });
 

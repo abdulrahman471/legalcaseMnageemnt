@@ -14,6 +14,8 @@ export interface CurrentUserDto {
   fullName: string;
   phone: string | null;
   emailVerified: boolean;
+  /** When an unverified account loses access to firm data; null once verified. */
+  emailVerificationDeadline: Date | null;
   lastLoginAt: Date | null;
   createdAt: Date;
   memberships: MembershipSummary[];

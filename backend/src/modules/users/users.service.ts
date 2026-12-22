@@ -6,7 +6,7 @@ import { generateToken, sha256 } from '../../shared/security/crypto';
 import { pageMeta } from '../../shared/validation';
 import { auditService } from '../audit/audit.service';
 import { notificationsService } from '../notifications/notifications.service';
-import { rolesService } from '../roles/roles.service';
+import { assertGrantable, rolePermissionKeys, rolesService } from '../roles/roles.service';
 import { usersRepository } from './users.repository';
 import type { MemberDto } from './users.types';
 import type { InviteMemberBody, ListMembersQuery } from './users.validation';
@@ -31,11 +31,23 @@ const toDto = (m: MemberRow): MemberDto => ({
   staffProfileId: m.staffProfile?.id ?? null,
 });
 
-/** Only an Organization Owner may grant or take away the Owner role (prevents admin escalation). */
-function assertCanAssignRole(actor: Actor, roleKey: string): void {
-  if (roleKey === 'ORG_OWNER' && actor.auth.roleKey !== 'ORG_OWNER') {
+type RoleWithPermissions = { key: string; permissions: { permission: { key: string } }[] };
+
+/**
+ * Only an Organization Owner may grant or take away the Owner role, and nobody may assign (or act on
+ * a member holding) a role with permissions they do not hold themselves. Prevents admin escalation.
+ */
+function assertCanAssignRole(actor: Actor, role: RoleWithPermissions, what: string): void {
+  if (role.key === 'ORG_OWNER' && actor.auth.roleKey !== 'ORG_OWNER') {
     throw forbidden('Only an Organization Owner can grant the Owner role');
   }
+  assertGrantable(actor, rolePermissionKeys(role), what, { allowAuthoring: true });
+}
+
+async function currentRole(scope: TenantScope, roleId: string): Promise<RoleWithPermissions> {
+  const role = await rolesService.findRole(scope, roleId);
+  if (!role) throw notFound('Role');
+  return role;
 }
 
 async function sendInvite(scope: TenantScope, membershipId: string, emailAddress: string, roleName: string) {
@@ -74,7 +86,7 @@ export const usersService = {
     withTenant(actor.auth.organizationId, async (scope) => {
       const role = await rolesService.findRole(scope, body.roleId);
       if (!role) throw notFound('Role');
-      assertCanAssignRole(actor, role.key);
+      assertCanAssignRole(actor, role, `invite someone as ${role.name}`);
 
       let user = await usersRepository.findUserByEmail(scope, body.email);
       if (user) {
@@ -107,6 +119,8 @@ export const usersService = {
       const m = await usersRepository.findById(scope, id);
       if (!m) throw notFound('Member');
       if (m.status !== 'INVITED') throw unprocessable('Only pending invitations can be re-sent');
+      // Keeping alive (or cancelling) an invitation to a role above your own is also an escalation path.
+      assertCanAssignRole(actor, await currentRole(scope, m.role.id), `re-send an invitation for ${m.role.name}`);
       const { expires } = await sendInvite(scope, m.id, m.user.email, m.role.name);
       await auditService.record(scope, actor, { action: 'membership.invite_resend', resourceType: 'OrganizationMembership', resourceId: m.id });
       return { ...toDto(m), inviteExpiresAt: expires };
@@ -117,6 +131,7 @@ export const usersService = {
       const m = await usersRepository.findById(scope, id);
       if (!m) throw notFound('Member');
       if (m.status !== 'INVITED') throw unprocessable('Only pending invitations can be revoked; suspend active members instead');
+      assertCanAssignRole(actor, await currentRole(scope, m.role.id), `revoke an invitation for ${m.role.name}`);
       await usersRepository.delete(scope, id);
       await auditService.record(scope, actor, {
         action: 'membership.invite_revoke',
@@ -134,8 +149,8 @@ export const usersService = {
       if (m.userId === actor.auth.userId) throw unprocessable('You cannot change your own role');
       const role = await rolesService.findRole(scope, roleId);
       if (!role) throw notFound('Role');
-      assertCanAssignRole(actor, role.key);
-      assertCanAssignRole(actor, m.role.key);
+      assertCanAssignRole(actor, role, `assign the ${role.name} role`);
+      assertCanAssignRole(actor, await currentRole(scope, m.role.id), `change the role of a ${m.role.name}`);
       if (m.role.key === 'ORG_OWNER' && role.key !== 'ORG_OWNER' && m.status === 'ACTIVE' && (await usersRepository.countActiveOwners(scope)) <= 1) {
         throw unprocessable('The organization must keep at least one active Owner');
       }
@@ -163,7 +178,7 @@ export const usersService = {
       if (!m) throw notFound('Member');
       if (m.userId === actor.auth.userId) throw unprocessable('You cannot change your own access');
       if (m.status === 'INVITED') throw unprocessable('Pending invitations cannot be suspended; revoke them instead');
-      assertCanAssignRole(actor, m.role.key);
+      assertCanAssignRole(actor, await currentRole(scope, m.role.id), `change the access of a ${m.role.name}`);
       if (status === 'SUSPENDED' && m.role.key === 'ORG_OWNER' && (await usersRepository.countActiveOwners(scope)) <= 1) {
         throw unprocessable('The organization must keep at least one active Owner');
       }

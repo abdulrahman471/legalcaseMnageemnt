@@ -356,8 +356,15 @@ export const hearingsService = {
   recordOutcome: (actor: Actor, id: string, body: OutcomeBody) =>
     withTenant(actor.auth.organizationId, async (scope) => {
       const hearing = await loadAccessible(scope, actor.auth, id);
-      await casesService.assertCaseAccess(scope, actor.auth, hearing.caseId, { write: true });
+      const caseRef = await casesService.assertCaseAccess(scope, actor.auth, hearing.caseId, { write: true });
       if (hearing.status !== 'SCHEDULED') throw unprocessable('An outcome has already been recorded for this hearing');
+      // What happened at a hearing may still be recorded after closure, but a closed matter gets no
+      // new dates (that would silently re-open its diary). Re-open the case first.
+      if (caseRef.status === 'CLOSED' && body.nextHearingAt) {
+        throw unprocessable('This case is closed. Re-open it before fixing a next hearing date.', [
+          { path: 'nextHearingAt', message: 'The case is closed' },
+        ]);
+      }
       if (body.nextHearingAt && body.nextHearingAt <= hearing.startAt) {
         throw unprocessable('The next hearing must be after this hearing', [{ path: 'nextHearingAt', message: 'Must be later than this hearing' }]);
       }
@@ -377,8 +384,17 @@ export const hearingsService = {
         const minutes = Math.round((hearing.endAt.getTime() - hearing.startAt.getTime()) / MINUTE);
         const end = new Date(body.nextHearingAt.getTime() + minutes * MINUTE);
         // The court fixes the next date, so conflicts are surfaced as warnings rather than blocking.
+        // The follow-up keeps the advocate only while they are active and can still open the matter
+        // (they may have handed it over). Otherwise it is left unassigned, surfaced by the "hearing has
+        // no advocate" insight, and nobody outside the matter is added or notified.
+        const carried = hearing.assignedLawyer;
+        const keepAdvocate =
+          !!carried &&
+          (await lawyersService.isActiveLawyer(scope, carried.id)) &&
+          (await casesService.memberCanReadCase(scope, carried.userId, hearing.caseId));
+        const followUpLawyerId = keepAdvocate ? carried.id : null;
         warnings = await detectConflicts(scope, actor.auth, body.nextHearingAt, end, {
-          assignedLawyerId: hearing.assignedLawyerId,
+          assignedLawyerId: followUpLawyerId,
           courtroomId: hearing.courtroomId,
         });
         followUp = await hearingsRepository.create(scope, {
@@ -386,7 +402,7 @@ export const hearingsService = {
           courtId: hearing.courtId,
           courtLocationId: hearing.courtLocationId,
           courtroomId: hearing.courtroomId,
-          assignedLawyerId: hearing.assignedLawyerId,
+          assignedLawyerId: followUpLawyerId,
           startAt: body.nextHearingAt,
           endAt: end,
           hearingType: body.nextHearingType ?? hearing.hearingType,
@@ -395,10 +411,10 @@ export const hearingsService = {
           rescheduledFromId: hearing.id,
           createdById: actor.auth.userId,
         });
-        if (hearing.assignedLawyer) {
-          await hearingsRepository.addParticipant(scope, { hearingId: followUp.id, userId: hearing.assignedLawyer.userId, role: 'Appearing advocate' });
+        if (keepAdvocate) {
+          await hearingsRepository.addParticipant(scope, { hearingId: followUp.id, userId: carried.userId, role: 'Appearing advocate' });
           await notificationsService.notify(scope, actor.auth.userId, {
-            userId: hearing.assignedLawyer.userId,
+            userId: carried.userId,
             type: 'HEARING_SCHEDULED',
             title: 'Next date of hearing fixed',
             body: `${hearing.case.caseRef} — next hearing on ${formatIstDateTime(body.nextHearingAt)}`,

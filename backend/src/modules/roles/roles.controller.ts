@@ -8,6 +8,12 @@ import type { createRoleBody, setRolePermissionsBody } from './roles.validation'
 export const rolesController = {
   list: (async (_i, req, res) => sendOk(res, await rolesService.list(actorOf(req)))) satisfies RouteHandler<undefined, undefined, undefined>,
 
+  assignable: (async (_i, req, res) => sendOk(res, await rolesService.assignable(actorOf(req)))) satisfies RouteHandler<
+    undefined,
+    undefined,
+    undefined
+  >,
+
   permissions: (async (_i, req, res) => sendOk(res, await rolesService.permissionCatalog(actorOf(req)))) satisfies RouteHandler<
     undefined,
     undefined,

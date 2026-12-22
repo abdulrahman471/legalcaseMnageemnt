@@ -4,6 +4,7 @@ import { config } from './config/env';
 import { integrations } from './config/integrations';
 import { logger } from './config/logger';
 import { createApp } from './app';
+import { startExtractionWorker } from './jobs/extraction-worker';
 import { disconnectDatabases, prisma, withSystem } from './shared/db/prisma';
 import { flushMonitoring } from './shared/monitoring/sentry';
 
@@ -29,11 +30,15 @@ async function main(): Promise<void> {
   const server = createApp().listen(config.APP_PORT, () => {
     logger.info(`LEXFLOW API listening on http://localhost:${config.APP_PORT}/api/v1 (${config.NODE_ENV})`);
   });
+  // Document text extraction runs beside the API unless it is deployed as its own worker process.
+  const stopWorker = config.EXTRACTION_WORKER_ENABLED ? startExtractionWorker() : async () => {};
 
   const shutdown = (signal: string) => {
     logger.info(`${signal} received — shutting down`);
     server.close(() => {
-      void Promise.allSettled([disconnectDatabases(), flushMonitoring()]).finally(() => process.exit(0));
+      void stopWorker()
+        .then(() => Promise.allSettled([disconnectDatabases(), flushMonitoring()]))
+        .finally(() => process.exit(0));
     });
     setTimeout(() => process.exit(1), 10_000).unref();
   };

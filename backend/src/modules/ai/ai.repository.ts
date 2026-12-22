@@ -13,6 +13,7 @@ export const CONTEXT_LIMITS = {
 const settingsSelect = {
   aiAssistantEnabled: true,
   aiIncludePartyNames: true,
+  aiDocumentTextEnabled: true,
   aiSettingsUpdatedAt: true,
 } satisfies Prisma.OrganizationSelect;
 
@@ -36,12 +37,16 @@ export const aiRepository = {
   getSettings: (scope: TenantScope) =>
     scope.db.organization.findFirst({ where: { id: scope.organizationId, deletedAt: null }, select: settingsSelect }),
 
-  updateSettings: (scope: TenantScope, data: { aiAssistantEnabled: boolean; aiIncludePartyNames: boolean; updatedById: string }) =>
+  updateSettings: (
+    scope: TenantScope,
+    data: { aiAssistantEnabled: boolean; aiIncludePartyNames: boolean; aiDocumentTextEnabled: boolean; updatedById: string },
+  ) =>
     scope.db.organization.update({
       where: { id: scope.organizationId },
       data: {
         aiAssistantEnabled: data.aiAssistantEnabled,
         aiIncludePartyNames: data.aiIncludePartyNames,
+        aiDocumentTextEnabled: data.aiDocumentTextEnabled,
         aiSettingsUpdatedAt: new Date(),
         aiSettingsUpdatedById: data.updatedById,
       },
@@ -119,7 +124,7 @@ export const aiRepository = {
       where: { AND: [{ organizationId: scope.organizationId, caseId, deletedAt: null }, accessWhere] },
       orderBy: { createdAt: 'desc' },
       take: CONTEXT_LIMITS.documents,
-      select: { id: true, title: true, category: true, currentVersion: true, createdAt: true },
+      select: { id: true, title: true, category: true, currentVersion: true, visibility: true, createdAt: true },
     }),
 
   findEvents: (scope: TenantScope, caseId: string) =>

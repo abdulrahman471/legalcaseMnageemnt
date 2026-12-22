@@ -76,6 +76,15 @@ export function useRoles(enabled = true) {
   return useQuery({ queryKey: ['roles'], queryFn: ({ signal }) => api.get<Role[]>('/roles', undefined, signal), enabled });
 }
 
+/** Roles the signed-in member may give when inviting (server applies the granting rule). */
+export function useAssignableRoles(enabled = true) {
+  return useQuery({
+    queryKey: ['roles', 'assignable'],
+    queryFn: ({ signal }) => api.get<Role[]>('/roles/assignable', undefined, signal),
+    enabled,
+  });
+}
+
 export function usePermissionCatalog(enabled = true) {
   return useQuery({
     queryKey: ['roles', 'permissions'],

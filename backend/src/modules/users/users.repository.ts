@@ -58,9 +58,12 @@ export const usersRepository = {
       where: { organizationId: scope.organizationId, status: 'ACTIVE', role: { key: 'ORG_OWNER' } },
     }),
 
-  findUserByEmail: (scope: TenantScope, email: string) => scope.db.user.findUnique({ where: { email } }),
+  // Explicit selects: the tenant role may read only profile columns of users (never the password hash).
+  findUserByEmail: (scope: TenantScope, email: string) =>
+    scope.db.user.findUnique({ where: { email }, select: { id: true, email: true } }),
+  /** passwordHash takes its database default '' (pending invitation); the tenant role cannot write it. */
   createPendingUser: (scope: TenantScope, email: string, fullName: string) =>
-    scope.db.user.create({ data: { email, fullName, passwordHash: '' } }),
+    scope.db.user.create({ data: { email, fullName }, select: { id: true, email: true } }),
 
   create: (scope: TenantScope, data: Omit<Prisma.OrganizationMembershipUncheckedCreateInput, 'organizationId'>) =>
     scope.db.organizationMembership.create({ data: { ...data, organizationId: scope.organizationId }, select: memberSelect }),

@@ -3,12 +3,15 @@ import type { PermissionKey } from '@lexflow/shared';
 import { withSystem, withTenant } from '../shared/db/prisma';
 import { forbidden, unauthorized } from '../shared/errors';
 import { verifyAccessToken } from '../shared/security/crypto';
+import { assertVerifiedOrInGrace } from '../shared/security/email-verification';
 import type { AuthUser } from '../shared/http/context';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface ResolvedUser extends AuthUser {
   sessionOrganizationId: string | null;
+  emailVerifiedAt: Date | null;
+  createdAt: Date;
 }
 
 /** Verifies the Bearer access token AND that its session family is still active (instant revocation). */
@@ -27,12 +30,18 @@ async function resolveUser(req: Request): Promise<ResolvedUser> {
         expiresAt: { gt: new Date() },
         user: { isSuspended: false, deletedAt: null },
       },
-      select: { organizationId: true },
+      select: { organizationId: true, user: { select: { emailVerifiedAt: true, createdAt: true } } },
       orderBy: { createdAt: 'desc' },
     }),
   );
   if (!session) throw unauthorized('Session has ended. Please sign in again.', 'SESSION_REVOKED');
-  return { userId: claims.sub, tokenFamilyId: claims.fam, sessionOrganizationId: session.organizationId };
+  return {
+    userId: claims.sub,
+    tokenFamilyId: claims.fam,
+    sessionOrganizationId: session.organizationId,
+    emailVerifiedAt: session.user.emailVerifiedAt,
+    createdAt: session.user.createdAt,
+  };
 }
 
 /** Authenticated user, no organization context (profile, sessions, organization switching). */
@@ -50,6 +59,8 @@ export const requireUser: RequestHandler = async (req: Request, _res: Response, 
 export const requireMember: RequestHandler = async (req: Request, _res: Response, next: NextFunction) => {
   const user = await resolveUser(req);
   req.authUser = { userId: user.userId, tokenFamilyId: user.tokenFamilyId };
+  // Account-level routes (/auth/me, resend verification, sign out) use requireUser and stay open.
+  assertVerifiedOrInGrace(user);
 
   const headerOrg = req.get('x-organization-id');
   let organizationId: string | null;

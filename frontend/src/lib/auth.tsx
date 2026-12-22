@@ -19,6 +19,7 @@ export interface CurrentUser {
   fullName: string;
   phone: string | null;
   emailVerified: boolean;
+  emailVerificationDeadline: string | null;
   lastLoginAt: string | null;
   createdAt: string;
   memberships: Membership[];

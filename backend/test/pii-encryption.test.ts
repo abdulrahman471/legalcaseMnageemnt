@@ -407,6 +407,17 @@ describe('PII backfill (scoped to one test firm)', () => {
   });
 });
 
+describe('PII backfill role guard', () => {
+  it('refuses to run as a role that cannot bypass RLS instead of reporting "scanned 0"', async () => {
+    const appRole = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL }); // lexflow_app
+    try {
+      await expect(runPiiBackfill(appRole, { apply: false })).rejects.toThrow(/cannot bypass row-level security/);
+    } finally {
+      await appRole.$disconnect();
+    }
+  });
+});
+
 describe('application key ring', () => {
   it('encrypts with the configured current key and still reads the retired test key', () => {
     const ct = encryptPii(PAN, binding);

@@ -17,6 +17,8 @@ const collapse = (s: string) => s.trim().replace(/\s+/g, ' ');
 export class Pseudonymiser {
   private readonly maskers: { re: RegExp; token: string }[];
   private readonly unmaskers: { re: RegExp; name: string }[];
+  /** Leading/trailing parts of multi-word names, for text cut out of a longer document. */
+  private readonly edgeMaskers: { re: RegExp; token: string }[] = [];
 
   constructor(entries: PseudonymEntry[]) {
     const seen = new Set<string>();
@@ -35,6 +37,18 @@ export class Pseudonymiser {
       re: new RegExp(`(?<![\\p{L}\\p{N}])${e.name.split(' ').map(escapeRegExp).join('\\s+')}(?![\\p{L}\\p{N}])`, 'giu'),
       token: e.token,
     }));
+    // A passage cut from a longer document can start or end in the middle of a name
+    // ("…paid to Meenakshi" | "Sundaram on 3 May…"). The cut-off part is masked too, at the edges only.
+    for (const e of usable) {
+      const words = e.name.split(' ');
+      for (let k = 1; k < words.length; k++) {
+        const head = words.slice(0, k).join(' ');
+        const tail = words.slice(k).join(' ');
+        const pattern = (part: string) => part.split(' ').map(escapeRegExp).join('\\s+');
+        if (head.length >= MIN_NAME_LENGTH) this.edgeMaskers.push({ re: new RegExp(`(?<![\\p{L}\\p{N}])${pattern(head)}\\s*$`, 'iu'), token: e.token });
+        if (tail.length >= MIN_NAME_LENGTH) this.edgeMaskers.push({ re: new RegExp(`^\\s*${pattern(tail)}(?![\\p{L}\\p{N}])`, 'iu'), token: e.token });
+      }
+    }
     // The first name registered for a token is the one restored.
     const byToken = new Map<string, string>();
     for (const e of entries) if (!byToken.has(e.token)) byToken.set(e.token, collapse(e.name));
@@ -43,6 +57,11 @@ export class Pseudonymiser {
 
   mask(text: string): string {
     return this.maskers.reduce((acc, m) => acc.replace(m.re, m.token), text);
+  }
+
+  /** mask(), plus parts of names cut off at the very start or end of a passage. */
+  maskPassage(text: string): string {
+    return this.edgeMaskers.reduce((acc, m) => acc.replace(m.re, (hit) => (hit.startsWith(' ') ? ` ${m.token}` : hit.endsWith(' ') ? `${m.token} ` : m.token)), this.mask(text));
   }
 
   unmask(text: string): string {

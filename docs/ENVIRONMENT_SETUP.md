@@ -73,6 +73,9 @@ See [API_CREDENTIAL_REGISTER.md](API_CREDENTIAL_REGISTER.md) for external provid
 | `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE` | Optional (warning in production if unset) | API error monitoring | empty, `NODE_ENV`, `0` |
 | `VITE_API_BASE_URL`, `VITE_API_PROXY_TARGET` | Optional | Frontend API base / dev proxy | `/api/v1`, `http://localhost:4000` |
 | `VITE_SENTRY_DSN`, `VITE_SENTRY_ENVIRONMENT` | Optional | Browser error monitoring. The DSN is public by Sentry's design; **no other secret may be a `VITE_*` variable** (all are shipped to browsers) | empty, Vite mode |
+| `EXTRACTION_WORKER_ENABLED`, `EXTRACTION_POLL_MS`, `EXTRACTION_TIMEOUT_MS`, `EXTRACTION_MEMORY_MB`, `EXTRACTION_MAX_PAGES` | Optional | Document text extraction (`docs/architecture/DOCUMENT_INTELLIGENCE.md`). The worker runs inside the API unless disabled; production can run `node dist/worker.js` (dev: `pnpm --filter @lexflow/backend worker`) and set `EXTRACTION_WORKER_ENABLED=false` on the API | `true`, `5000`, `120000`, `512`, `1000` |
+| `EMAIL_VERIFICATION_ENFORCED_FROM` | Optional | ISO date from which the email-verification grace period is counted for accounts created earlier, so switching enforcement on does not lock out existing members at once | empty (count from account creation) |
+| `AI_PROVIDER`, `ANTHROPIC_API_KEY`, `AI_MODEL`, `AI_TIMEOUT_MS` | Optional | Matter assistant and document Q&A. Off unless set **and** the firm owner opts in | `off` |
 | `REDIS_URL` | Not used in R1 | BullMQ (Release 2) | `redis://localhost:6379` |
 | `OBJECT_STORAGE_ACCESS_KEY`, `OBJECT_STORAGE_SECRET_KEY` | Docker only | Root credentials of the local MinIO container (`optional-tools` profile) | `lexflowminio` / `lexflowminio123` |
 | Razorpay, WhatsApp, OpenAI, eCourts provider, Google Maps, Microsoft, Slack, Twilio | **Not implemented** | Listed commented-out in `.env.example` under "Planned — NOT implemented"; no code reads them | — |
@@ -112,13 +115,20 @@ A database created before 2026-12-22 needs these steps once. They are additive a
 
 1. Add `SYSTEM_DB_PASSWORD`, `SYSTEM_DATABASE_URL`, `TEST_SYSTEM_DATABASE_URL`, `PII_ENCRYPTION_KEY` and `PII_ENCRYPTION_KEY_ID` to `.env` (see `.env.example`).
 2. Create the `lexflow_system` role: re-run the init script (§2 step 3).
-3. `pnpm --filter @lexflow/backend db:deploy` applies `restrict_rls_bypass` and `client_pan_encryption`.
-4. `pnpm --filter @lexflow/backend pii:backfill` is a dry run that shows how many PAN values are still plaintext. Then run it with `--apply` to encrypt them.
-5. Tests: `pnpm --filter @lexflow/backend test` (the test DB is migrated automatically). For E2E, run `pnpm test:e2e`; add `PW_CHANNEL=msedge` to use an installed Edge instead of the Playwright Chromium download.
+3. Back up first: `docker exec lexflow-postgres pg_dump -U lexflow -Fc lexflow_db > lexflow_db-before-2026-12-22.dump`.
+4. `pnpm --filter @lexflow/backend db:deploy` applies, in order: `restrict_rls_bypass`, `client_pan_encryption`, `ai_assistant_settings`, `restrict_app_identity_access` (revokes the runtime role's access to password hashes, sessions and tokens) and `users_tenant_insert_guard`. `pnpm --filter @lexflow/backend exec prisma migrate status` should then report 7 applied migrations.
+5. `pnpm --filter @lexflow/backend pii:backfill` is a dry run that shows how many PAN values are still plaintext. Then run `pii:backfill --apply --key-id=<PII_ENCRYPTION_KEY_ID>` with `SYSTEM_DATABASE_URL` set: it refuses to run under a role that cannot bypass row-level security, instead of silently encrypting nothing.
+6. Tests: `pnpm --filter @lexflow/backend test` (the test DB is migrated automatically). For E2E, run `pnpm test:e2e`; add `PW_CHANNEL=msedge` to use an installed Edge instead of the Playwright Chromium download.
+
+### 4.3 Document intelligence migrations (2026-12-23)
+
+Four additive migrations follow the 2026-12-22 set: `20261223090000_document_intelligence` (extraction jobs, text chunks, stored AI answers, all with row-level security), `20261223090100_ai_document_text_optin` (one boolean on `organizations`), `20261223090200_document_intelligence_hardening` (consistency keys, queue index, write-once AI answers, CHECKs, grants) and `20261223090300_intelligence_review_followups` (fair-claim index, write-once on insert, narrower system-role grants). They create no data and change no existing column. Documents uploaded before them have no extraction job: after deploying, ask for a re-read per document from the Intelligence tab (a bulk back-fill script is not provided yet). The full assessment and isolated-database commands are in `docs/operations/MIGRATION_ASSESSMENT_2026-12.md`.
 
 ## 5. Development Troubleshooting
 
 - **API fails at start with a `lexflow_system` authentication or permission error**: steps 1–3 of §4.1 are missing.
+- **`permission denied for table users` from the API after upgrading**: the database has `restrict_app_identity_access` but not `users_tenant_insert_guard`; run `db:deploy` again.
+- **`P3009` (a failed migration blocks `db:deploy`)**: read the error in `_prisma_migrations.logs`, fix the cause, then `prisma migrate resolve --rolled-back <name>` (PostgreSQL runs each migration file as one implicit transaction, so a failed one leaves nothing behind unless the file has its own BEGIN/COMMIT or CONCURRENTLY), or restore the backup from step 3. Never edit an applied migration file.
 
 - **Port 5432 conflict**: set `POSTGRES_PORT` in `.env` and update the port in every `*_DATABASE_URL`.
 - **`permission denied` during `migrate`**: check `DIRECT_DATABASE_URL` uses `lexflow_migrator`, then re-apply the init script (step 3) to restore ownership.

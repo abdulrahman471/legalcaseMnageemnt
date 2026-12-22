@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { config } from '../config/env';
 import { AppError, forbidden } from '../shared/errors';
@@ -57,6 +57,12 @@ const limiter = (limit: number, windowMs: number) =>
 export const authRateLimit = limiter(config.RATE_LIMIT_AUTH_MAX, 15 * 60 * 1000);
 /** General authenticated API traffic. */
 export const apiRateLimit = limiter(config.RATE_LIMIT_API_MAX, 60 * 1000);
+/**
+ * Signed-in account actions that check a password or send mail (change-password,
+ * resend-verification). A separate budget from sign-in, so one noisy user behind a shared office
+ * IP cannot exhaust everyone's login allowance; the per-account lockout is the real guard.
+ */
+export const accountRateLimit = limiter(config.RATE_LIMIT_AUTH_MAX, 15 * 60 * 1000);
 /** Document downloads (bulk exfiltration guard). */
 export const downloadRateLimit = limiter(120, 60 * 1000);
 /**
@@ -68,7 +74,40 @@ export const refreshRateLimit = limiter(300, 15 * 60 * 1000);
 export const piiRevealRateLimit = limiter(60, 15 * 60 * 1000);
 /** Whole-firm export: heavy and the most sensitive download there is. */
 export const exportRateLimit = limiter(10, 60 * 60 * 1000);
-/** AI drafts: each one costs money and sends matter data to a provider. */
-export const aiDraftRateLimit = limiter(30, 60 * 60 * 1000);
+/** Budget per signed-in member (not per IP: a whole office shares one address). */
+const memberKey = (req: Request) => `member:${req.member?.organizationId ?? 'none'}:${req.member?.userId ?? 'anonymous'}`;
+
+/** Re-reading a document runs a parser for up to the extraction time limit: 30 requests per member per hour. Mounted after auth. */
+export const extractionRequestRateLimit = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: memberKey,
+  handler: (req, res) => {
+    res.status(429).json({
+      success: false,
+      error: { code: 'RATE_LIMITED', message: 'You have asked for documents to be read again too often. Try again later.', requestId: req.requestId },
+    });
+  },
+});
+
+/**
+ * AI drafts cost money per call, so they are budgeted per signed-in member (one member could
+ * otherwise use several addresses). Mounted after auth.
+ */
+export const aiDraftRateLimit = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: memberKey,
+  handler: (req, res) => {
+    res.status(429).json({
+      success: false,
+      error: { code: 'RATE_LIMITED', message: 'You have reached the hourly limit for AI drafts. Try again later.', requestId: req.requestId },
+    });
+  },
+});
 
 export const createLimiter = limiter;

@@ -44,7 +44,9 @@ test-results/
 *.db
 backend/prisma/*.db
 uploads/
-storage/
+# Local file vaults only. Anchored so source folders such as backend/src/shared/storage/ stay tracked.
+/storage/
+/backend/storage/
 
 # OS & Editor files
 .DS_Store

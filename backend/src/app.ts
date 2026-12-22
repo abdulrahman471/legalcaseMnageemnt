@@ -10,6 +10,7 @@ import { apiRateLimit, requestId } from './middleware/security';
 import { prisma } from './shared/db/prisma';
 import { buildOpenApiDocument } from './shared/http/openapi';
 import { aiRouter } from './modules/ai/ai.routes';
+import { intelligenceRouter } from './modules/intelligence/intelligence.routes';
 import { auditRouter } from './modules/audit/audit.routes';
 import { authRouter } from './modules/auth/auth.routes';
 import { casesRouter } from './modules/cases/cases.routes';
@@ -44,7 +45,8 @@ export function createApp(): Express {
             ? 'warn'
             : 'info',
       serializers: {
-        req: (req: { method: string; url: string; id: string }) => ({ method: req.method, url: req.url, id: req.id }),
+        // Path only: query strings carry search terms and names (?q=…), which must not reach the logs.
+        req: (req: { method: string; url: string; id: string }) => ({ method: req.method, url: req.url.split('?')[0], id: req.id }),
         res: (res: { statusCode: number }) => ({ statusCode: res.statusCode }),
       },
     }),
@@ -83,8 +85,10 @@ export function createApp(): Express {
     res.json(buildOpenApiDocument());
   });
 
-  api.use('/auth', authRouter);
+  // The general limiter runs before /auth too, so signed-in account endpoints (me, sessions,
+  // change-password, resend-verification, switch-organization) are throttled like every other route.
   api.use(apiRateLimit);
+  api.use('/auth', authRouter);
   api.use('/organizations', organizationsRouter);
   api.use('/users', usersRouter);
   api.use('/roles', rolesRouter);
@@ -100,6 +104,7 @@ export function createApp(): Express {
   api.use('/notifications', notificationsRouter);
   api.use('/audit-logs', auditRouter);
   api.use('/ai', aiRouter);
+  api.use('/intelligence', intelligenceRouter);
   api.use('/insights', insightsRouter);
   api.use('/', dashboardRouter);
 

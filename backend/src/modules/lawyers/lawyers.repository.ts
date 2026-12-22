@@ -97,17 +97,25 @@ export const lawyersRepository = {
     return result;
   },
 
-  activeAssignments: (scope: TenantScope, lawyerId: string) =>
+  /** `callerCases` is the caller's own case access: a profile never names matters they cannot open. */
+  activeAssignments: (scope: TenantScope, lawyerId: string, callerCases: Prisma.CaseWhereInput) =>
     scope.db.caseLawyer.findMany({
-      where: { organizationId: scope.organizationId, lawyerId, unassignedAt: null, case: { archivedAt: null } },
+      where: { organizationId: scope.organizationId, lawyerId, unassignedAt: null, case: { AND: [{ archivedAt: null }, callerCases] } },
       include: { case: { select: { id: true, caseRef: true, title: true, status: true, nextHearingDate: true, priority: true } } },
       orderBy: { assignedAt: 'desc' },
       take: 50,
     }),
 
-  upcomingHearings: (scope: TenantScope, lawyerId: string) =>
+  upcomingHearings: (scope: TenantScope, lawyerId: string, callerCases: Prisma.CaseWhereInput) =>
     scope.db.hearing.findMany({
-      where: { organizationId: scope.organizationId, assignedLawyerId: lawyerId, status: 'SCHEDULED', deletedAt: null, startAt: { gte: new Date() } },
+      where: {
+        organizationId: scope.organizationId,
+        assignedLawyerId: lawyerId,
+        status: 'SCHEDULED',
+        deletedAt: null,
+        startAt: { gte: new Date() },
+        case: callerCases,
+      },
       include: { case: { select: { id: true, caseRef: true, title: true } }, court: { select: { name: true } } },
       orderBy: { startAt: 'asc' },
       take: 10,
@@ -115,24 +123,34 @@ export const lawyersRepository = {
 
   // ---- handover (BL-R1-07). Same definitions as the workload above: active assignments on
   // non-archived matters, SCHEDULED future hearings, tasks not DONE.
-  handoverCaseWhere: (scope: TenantScope, lawyerId: string): Prisma.CaseLawyerWhereInput => ({
+  // HAND-02: `callerCases` / `callerTasks` are the CALLER's own access rules, so a handover never
+  // lists or moves work the person doing it cannot see (custom roles with lawyers:manage only).
+  handoverCaseWhere: (scope: TenantScope, lawyerId: string, callerCases: Prisma.CaseWhereInput): Prisma.CaseLawyerWhereInput => ({
     organizationId: scope.organizationId,
     lawyerId,
     unassignedAt: null,
-    case: { archivedAt: null },
+    case: { AND: [{ archivedAt: null }, callerCases] },
   }),
-  handoverHearingWhere: (scope: TenantScope, lawyerId: string, now: Date): Prisma.HearingWhereInput => ({
+  handoverHearingWhere: (scope: TenantScope, lawyerId: string, now: Date, callerCases: Prisma.CaseWhereInput): Prisma.HearingWhereInput => ({
     organizationId: scope.organizationId,
     assignedLawyerId: lawyerId,
     status: 'SCHEDULED',
     deletedAt: null,
     startAt: { gte: now },
+    case: callerCases,
   }),
-  handoverTaskWhere: (scope: TenantScope, userId: string): Prisma.TaskWhereInput => ({
+  handoverTaskWhere: (
+    scope: TenantScope,
+    userId: string,
+    callerCases: Prisma.CaseWhereInput,
+    callerTasks: Prisma.TaskWhereInput,
+  ): Prisma.TaskWhereInput => ({
     organizationId: scope.organizationId,
     assigneeId: userId,
     status: { not: 'DONE' },
     deletedAt: null,
+    // `case` is optional on tasks: apply the caller's matter rule only when there is one, via `is`.
+    AND: [callerTasks, Object.keys(callerCases).length ? { OR: [{ caseId: null }, { case: { is: callerCases } }] } : {}],
   }),
 
   handoverAssignments: (scope: TenantScope, where: Prisma.CaseLawyerWhereInput, take?: number) =>

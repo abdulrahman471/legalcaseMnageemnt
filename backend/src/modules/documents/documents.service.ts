@@ -14,6 +14,7 @@ import { pageMeta } from '../../shared/validation';
 import { auditService } from '../audit/audit.service';
 import { caseAccessWhere, casesService } from '../cases/cases.service';
 import { clientsService } from '../clients/clients.service';
+import { intelligenceRepository } from '../intelligence/intelligence.repository';
 import { notificationsService } from '../notifications/notifications.service';
 import { documentsRepository } from './documents.repository';
 import type { DeletedDocumentDto, DocumentDetailDto, DocumentDto, DocumentVersionHistoryDto, DownloadHandle } from './documents.types';
@@ -37,7 +38,7 @@ export function isWithinRestoreWindow(deletedAt: Date, now: Date = new Date(), w
 /**
  * Who may see a document:
  *  - case documents follow case access (assigned-only advocates see only their matters);
- *  - client-only documents need clients:read;
+ *  - client-only documents need clients:read and, for assigned-only members, a matter for that client;
  *  - PRIVATE documents are visible only to the uploader and holders of documents:read_private.
  * Foreign-tenant, unknown and invisible documents are all indistinguishable (404).
  */
@@ -46,7 +47,15 @@ export function documentAccessWhere(auth: MemberAuth): Prisma.DocumentWhereInput
   const linked: Prisma.DocumentWhereInput[] = [
     Object.keys(caseWhere).length ? { caseId: { not: null }, case: { is: caseWhere } } : { caseId: { not: null } },
   ];
-  if (can(auth, 'clients:read')) linked.push({ caseId: null, clientId: { not: null } });
+  if (can(auth, 'clients:read')) {
+    // Client-only documents (KYC, identity proofs) follow matter access too: a member limited to
+    // assigned matters sees them only for clients of a matter they are assigned to.
+    linked.push(
+      Object.keys(caseWhere).length
+        ? { caseId: null, clientId: { not: null }, client: { is: { cases: { some: caseWhere } } } }
+        : { caseId: null, clientId: { not: null } },
+    );
+  }
   const and: Prisma.DocumentWhereInput[] = [{ OR: linked }];
   if (!can(auth, 'documents:read_private')) {
     and.push({ OR: [{ visibility: { not: 'PRIVATE' } }, { uploadedById: auth.userId }] });
@@ -101,17 +110,28 @@ async function loadAccessible(scope: TenantScope, auth: MemberAuth, id: string):
   return d;
 }
 
-/** Writes the access-log row + audit entry for a download, then returns what the controller streams. */
-async function authorizeDownload(
-  scope: TenantScope,
+type DownloadVersion = { versionNumber: number; storageKey: string; originalFilename: string; mimeType: string; sizeBytes: bigint };
+
+/**
+ * DOC-TX: authorise in one transaction, check the file in storage with no transaction open, then log
+ * the access in a second transaction that re-checks access. The version chosen first is the one served.
+ */
+async function authorizedDownload(
   actor: Actor,
-  d: DocumentRow,
-  v: { versionNumber: number; storageKey: string; originalFilename: string; mimeType: string; sizeBytes: bigint } | undefined,
-): Promise<DownloadHandle> {
+  pick: (scope: TenantScope) => Promise<{ d: DocumentRow; v: DownloadVersion | undefined }>,
+): Promise<{ handle: DownloadHandle; stream: Readable }> {
+  const first = await withTenant(actor.auth.organizationId, pick);
+  const v = first.v;
   if (!v || !(await storage.exists(v.storageKey))) {
-    logger.error({ documentId: d.id, versionNumber: v?.versionNumber }, 'Document file missing from storage');
+    logger.error({ documentId: first.d.id, versionNumber: v?.versionNumber }, 'Document file missing from storage');
     throw new AppError(404, 'FILE_UNAVAILABLE', 'The file for this document is unavailable');
   }
+  const handle = await withTenant(actor.auth.organizationId, async (scope) => recordDownload(scope, actor, (await pick(scope)).d, v));
+  return { handle, stream: await storage.createReadStream(handle.storageKey) };
+}
+
+/** Writes the access-log row + audit entry for a download, then returns what the controller streams. */
+async function recordDownload(scope: TenantScope, actor: Actor, d: DocumentRow, v: DownloadVersion): Promise<DownloadHandle> {
   await documentsRepository.logAccess(scope, {
     documentId: d.id,
     versionNumber: v.versionNumber,
@@ -218,26 +238,36 @@ export const documentsService = {
     await assertMalwareFree(actor, verified, null);
     const documentId = randomUUID();
     const storageKey = buildStorageKey(actor.auth.organizationId, documentId, 1, randomUUID());
-    let written = false;
+    // DOC-TX: the access checks run in a short transaction, the file is written with no transaction
+    // open (storage may be a network call), then the checks are repeated inside the transaction that
+    // records it, so access removed in between still refuses the upload.
+    const resolveTarget = async (scope: TenantScope) => {
+      assertVisibilityAllowed(actor.auth, body.visibility, actor.auth.userId);
+      let clientId: string | null = body.clientId ?? null;
+      if (body.caseId) {
+        const caseRef = await casesService.assertCaseAccess(scope, actor.auth, body.caseId, { write: true });
+        if (clientId && clientId !== caseRef.primaryClientId) throw unprocessable('The client does not match the case');
+        return { caseRef, caseId: caseRef.id, clientId: caseRef.primaryClientId };
+      }
+      if (clientId) {
+        if (!can(actor.auth, 'clients:read')) throw notFound('Client');
+        await clientsService.assertExists(scope, clientId);
+        // Members limited to assigned matters can file client documents only for their own matters' clients.
+        const caseWhere = caseAccessWhere(actor.auth);
+        if (Object.keys(caseWhere).length && !(await documentsRepository.clientHasCase(scope, clientId, caseWhere))) {
+          throw notFound('Client');
+        }
+      } else {
+        clientId = null;
+      }
+      return { caseRef: null, caseId: null, clientId };
+    };
+    await withTenant(actor.auth.organizationId, resolveTarget);
+    await storage.put(storageKey, verified.buffer);
     try {
       return await withTenant(actor.auth.organizationId, async (scope) => {
-        assertVisibilityAllowed(actor.auth, body.visibility, actor.auth.userId);
-        let caseId: string | null = null;
-        let clientId: string | null = body.clientId ?? null;
-        let caseRef: Awaited<ReturnType<typeof casesService.assertCaseAccess>> | null = null;
-        if (body.caseId) {
-          caseRef = await casesService.assertCaseAccess(scope, actor.auth, body.caseId, { write: true });
-          if (clientId && clientId !== caseRef.primaryClientId) throw unprocessable('The client does not match the case');
-          caseId = caseRef.id;
-          clientId = caseRef.primaryClientId;
-        } else if (clientId) {
-          if (!can(actor.auth, 'clients:read')) throw notFound('Client');
-          await clientsService.assertExists(scope, clientId);
-        }
-
+        const { caseRef, caseId, clientId } = await resolveTarget(scope);
         const title = body.title ?? verified.originalFilename.replace(/\.[^.]+$/, '');
-        await storage.put(storageKey, verified.buffer);
-        written = true;
 
         await documentsRepository.create(scope, {
           id: documentId,
@@ -250,7 +280,7 @@ export const documentsService = {
           visibility: body.visibility,
           currentVersion: 1,
         });
-        await documentsRepository.createVersion(scope, {
+        const version = await documentsRepository.createVersion(scope, {
           documentId,
           uploadedById: actor.auth.userId,
           versionNumber: 1,
@@ -261,6 +291,8 @@ export const documentsService = {
           sizeBytes: BigInt(verified.sizeBytes),
           sha256Checksum: verified.sha256,
         });
+        // Matter intelligence: the text is read later by the extraction worker, never in this request.
+        await intelligenceRepository.enqueue(scope, { documentId, versionId: version.id, versionNumber: 1 });
         await auditService.record(scope, actor, {
           action: 'document.upload',
           resourceType: 'Document',
@@ -301,9 +333,7 @@ export const documentsService = {
         return toDto(await loadAccessible(scope, actor.auth, documentId), actor.auth);
       });
     } catch (err) {
-      if (written) {
-        await storage.remove(storageKey).catch((e: unknown) => logger.error({ err: e, storageKey }, 'Failed to remove orphaned upload'));
-      }
+      await storage.remove(storageKey).catch((e: unknown) => logger.error({ err: e, storageKey }, 'Failed to remove orphaned upload'));
       throw err;
     }
   },
@@ -335,6 +365,8 @@ export const documentsService = {
       const d = await loadAccessible(scope, actor.auth, id);
       if (d.caseId) await casesService.assertCaseAccess(scope, actor.auth, d.caseId, { write: true });
       await documentsRepository.update(scope, id, { deletedAt: new Date(), deletedById: actor.auth.userId });
+      // Its extracted text goes with it (the stored file is retained; restoring reads it again).
+      await intelligenceRepository.purgeDocumentText(scope, id);
       await auditService.record(scope, actor, {
         action: 'document.delete',
         resourceType: 'Document',
@@ -353,23 +385,21 @@ export const documentsService = {
    * Authorized download of the CURRENT version. The access-log row and audit entry are committed
    * BEFORE any byte is streamed, so every successful download is accounted for.
    */
-  async download(actor: Actor, id: string): Promise<{ handle: DownloadHandle; stream: Readable }> {
-    const handle = await withTenant(actor.auth.organizationId, async (scope): Promise<DownloadHandle> => {
+  download(actor: Actor, id: string): Promise<{ handle: DownloadHandle; stream: Readable }> {
+    return authorizedDownload(actor, async (scope) => {
       const d = await loadAccessible(scope, actor.auth, id);
-      return authorizeDownload(scope, actor, d, d.versions[0]);
+      return { d, v: d.versions[0] };
     });
-    return { handle, stream: await storage.createReadStream(handle.storageKey) };
   },
 
   /** Authorized, access-logged download of one specific (possibly superseded) version. */
-  async downloadVersion(actor: Actor, id: string, versionId: string): Promise<{ handle: DownloadHandle; stream: Readable }> {
-    const handle = await withTenant(actor.auth.organizationId, async (scope): Promise<DownloadHandle> => {
+  downloadVersion(actor: Actor, id: string, versionId: string): Promise<{ handle: DownloadHandle; stream: Readable }> {
+    return authorizedDownload(actor, async (scope) => {
       const d = await loadAccessible(scope, actor.auth, id);
       const v = await documentsRepository.findVersion(scope, d.id, versionId);
       if (!v) throw notFound('Document version');
-      return authorizeDownload(scope, actor, d, v);
+      return { d, v };
     });
-    return { handle, stream: await storage.createReadStream(handle.storageKey) };
   },
 
   /** Version history, newest first. Same visibility rules as the document itself. */
@@ -399,21 +429,26 @@ export const documentsService = {
   async uploadVersion(actor: Actor, id: string, file: Express.Multer.File | undefined): Promise<DocumentDto> {
     const verified = verifyUpload(file, config.maxUploadBytes);
     await assertMalwareFree(actor, verified, id);
-    let storageKey: string | null = null;
+    // DOC-TX: check, write the file outside any transaction, then record it in a transaction that
+    // re-checks access; the optimistic version bump catches a concurrent upload.
+    const loadTarget = async (scope: TenantScope) => {
+      const d = await loadAccessible(scope, actor.auth, id);
+      if (d.caseId) await casesService.assertCaseAccess(scope, actor.auth, d.caseId, { write: true });
+      return d;
+    };
+    const first = await withTenant(actor.auth.organizationId, loadTarget);
+    const expectedCurrent = first.currentVersion;
+    const previous = Math.max(first.currentVersion, first.versions[0]?.versionNumber ?? 0);
+    const next = previous + 1;
+    const storageKey = buildStorageKey(actor.auth.organizationId, first.id, next, randomUUID());
+    await storage.put(storageKey, verified.buffer);
     try {
       return await withTenant(actor.auth.organizationId, async (scope) => {
-        const d = await loadAccessible(scope, actor.auth, id);
-        if (d.caseId) await casesService.assertCaseAccess(scope, actor.auth, d.caseId, { write: true });
-        const previous = Math.max(d.currentVersion, d.versions[0]?.versionNumber ?? 0);
-        const next = previous + 1;
-
-        storageKey = buildStorageKey(actor.auth.organizationId, d.id, next, randomUUID());
-        await storage.put(storageKey, verified.buffer);
-
-        if (!(await documentsRepository.bumpCurrentVersion(scope, d.id, d.currentVersion, next))) {
+        const d = await loadTarget(scope);
+        if (!(await documentsRepository.bumpCurrentVersion(scope, d.id, expectedCurrent, next))) {
           throw conflict('Another version was uploaded at the same time. Reload the document and try again.');
         }
-        await documentsRepository.createVersion(scope, {
+        const version = await documentsRepository.createVersion(scope, {
           documentId: d.id,
           uploadedById: actor.auth.userId,
           versionNumber: next,
@@ -424,6 +459,7 @@ export const documentsService = {
           sizeBytes: BigInt(verified.sizeBytes),
           sha256Checksum: verified.sha256,
         });
+        await intelligenceRepository.enqueue(scope, { documentId: d.id, versionId: version.id, versionNumber: next });
         await auditService.record(scope, actor, {
           action: 'document.version_upload',
           resourceType: 'Document',
@@ -450,10 +486,7 @@ export const documentsService = {
         return toDto(await loadAccessible(scope, actor.auth, d.id), actor.auth);
       });
     } catch (err) {
-      if (storageKey) {
-        const key = storageKey;
-        await storage.remove(key).catch((e: unknown) => logger.error({ err: e, storageKey: key }, 'Failed to remove orphaned version upload'));
-      }
+      await storage.remove(storageKey).catch((e: unknown) => logger.error({ err: e, storageKey }, 'Failed to remove orphaned version upload'));
       throw err;
     }
   },
@@ -501,6 +534,9 @@ export const documentsService = {
         );
       }
       await documentsRepository.update(scope, id, { deletedAt: null, deletedById: null });
+      const current = await intelligenceRepository.currentVersionOf(scope, id);
+      // Read it again, under the same cool-down as a manual re-read (delete + restore is no way round it).
+      if (current) await intelligenceRepository.requeueVersion(scope, { documentId: id, versionId: current.id, versionNumber: current.versionNumber });
       await auditService.record(scope, actor, {
         action: 'document.restore',
         resourceType: 'Document',

@@ -60,12 +60,16 @@ export interface HandoverPreview {
   cases: { assignmentId: string; assignmentRole: AssignmentRole; case: { id: string; caseRef: string; title: string } }[];
   hearings: { id: string; startAt: string; hearingType: HearingType; case: { id: string; caseRef: string; title: string } }[];
   tasks: { id: string; title: string; status: TaskStatus; dueDate: string | null; case: { id: string; caseRef: string } | null }[];
+  /** Only when a recipient is given: work that would stay because they cannot open its matter. */
+  staysBehind: { hearings: number; tasks: number } | null;
 }
 
 export interface HandoverResult {
   from: { id: string; fullName: string };
   to: { id: string; fullName: string };
   moved: { cases: number; hearings: number; tasks: number };
+  /** Left with the outgoing advocate: the recipient cannot open those matters. */
+  skipped: { hearings: number; tasks: number };
   hearingClashes: { hearingId: string; caseRef: string; startAt: string }[];
 }
 
@@ -95,11 +99,13 @@ export function useLawyer(id: string | undefined) {
   });
 }
 
-export function useHandoverPreview(id: string, enabled: boolean) {
+export function useHandoverPreview(id: string, enabled: boolean, toLawyerId?: string) {
   return useQuery({
-    queryKey: ['lawyers', id, 'handover-preview'],
-    queryFn: ({ signal }) => api.get<HandoverPreview>(`/lawyers/${id}/handover-preview`, undefined, signal),
+    queryKey: ['lawyers', id, 'handover-preview', toLawyerId ?? null],
+    queryFn: ({ signal }) => api.get<HandoverPreview>(`/lawyers/${id}/handover-preview`, toLawyerId ? { toLawyerId } : undefined, signal),
     enabled,
+    // Keep the lists on screen while the recipient-specific counts load.
+    placeholderData: (previous) => previous,
   });
 }
 

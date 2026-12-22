@@ -111,3 +111,28 @@ Generated from `packages/shared/src/permissions.ts` (2026-12-22). `cases:read` w
 | `tasks:write` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER`, `INTAKE_STAFF`, `ACCOUNTANT`, `GENERAL_STAFF` |
 | `reports:read` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER`, `ACCOUNTANT` |
 | `audit:read` | `ORG_OWNER`, `ORG_ADMIN` |
+
+## 4. Granting rule (enforced 2026-12-22)
+
+A member can hand out only what they hold themselves. `assertGrantable` in `backend/src/modules/roles/roles.service.ts` applies this to inviting, changing a member's role, suspending or reactivating a member, resending or revoking an invitation, and creating or editing a custom role:
+
+- every permission of the target role (and, for changes to an existing member, of the member's current role) must be held by the actor;
+- the `ORG_OWNER` role can be given only by an Owner;
+- authoring permissions (`notes:write`, `notes:publish_client`, `documents:publish_client`) are exempt only for actors holding `users:manage`, so an Org Admin can invite advocates although admins do not author notes. A Branch Manager has no such exemption, so a Branch Manager can invite Case Managers and Intake Staff but not Lawyers, Associates or Paralegals (decisions PERM-D1 and PERM-D2 in `docs/audit/LEXFLOW_PERMISSION_MATRIX.md`, awaiting owner confirmation);
+- custom roles get no exemption: whoever creates or edits one must hold every key in it.
+
+Tests: `backend/test/privilege-escalation.test.ts`. The full role × permission matrix is in `docs/audit/LEXFLOW_PERMISSION_MATRIX.md`.
+
+## 5. Document intelligence and AI answers (2026-12-22)
+
+No new permission keys. Existing keys apply, plus one rule that is not a permission:
+
+| Action | Needs |
+|---|---|
+| See reading status, search document text, list or open stored AI answers | `cases:read` + `documents:read`, and access to the matter |
+| Chronology, record check | `cases:read`, and access to the matter |
+| Ask a question of the documents | `cases:read` + `documents:read`, matter access, and both firm opt-ins (assistant + document text) |
+| Ask for a document to be read again | `documents:read` + `documents:write`, and access to the document |
+| Approve or reject an AI answer | `cases:write`, write access to the matter, **and an active advocate profile** (a Paralegal or Case Manager with `cases:write` cannot) |
+
+Text is drawn only from documents the member may open, so PRIVATE files stay with their uploader and holders of `documents:read_private`. A stored answer is shown only to members who can open every document it quotes.

@@ -96,4 +96,64 @@ describe('database-level safeguards', () => {
     await expect(app.$queryRaw`SELECT * FROM _prisma_migrations`).rejects.toThrow(/permission denied/i);
     await expect(app.$executeRaw`UPDATE permissions SET description = 'x'`).rejects.toThrow(/permission denied/i);
   });
+
+  it('the runtime role cannot read password hashes or write identity tables', async () => {
+    // Profile columns stay readable (member lists, advocate names)...
+    await expect(app.$queryRaw`SELECT id, email, "fullName" FROM users LIMIT 1`).resolves.toBeDefined();
+    // No table-wide privilege survives on identity tables (a future copy of a GRANT ... ON ALL TABLES
+    // block would silently override the column grants; this catches it).
+    const [priv] = await app.$queryRaw<{ users_select: boolean; users_update: boolean; sessions_select: boolean }[]>`
+      SELECT has_table_privilege(current_user, 'users', 'SELECT') AS users_select,
+             has_table_privilege(current_user, 'users', 'UPDATE') AS users_update,
+             has_table_privilege(current_user, 'user_sessions', 'SELECT') AS sessions_select`;
+    expect(priv).toEqual({ users_select: false, users_update: false, sessions_select: false });
+    // ...but secrets, sessions and one-time tokens are out of reach of tenant code entirely.
+    await expect(app.$queryRaw`SELECT "passwordHash" FROM users LIMIT 1`).rejects.toThrow(/permission denied/i);
+    await expect(app.$queryRaw`SELECT * FROM users LIMIT 1`).rejects.toThrow(/permission denied/i);
+    await expect(app.$queryRaw`SELECT id FROM user_sessions LIMIT 1`).rejects.toThrow(/permission denied/i);
+    await expect(app.$queryRaw`SELECT id FROM password_reset_tokens LIMIT 1`).rejects.toThrow(/permission denied/i);
+    await expect(app.$queryRaw`SELECT id FROM email_verification_tokens LIMIT 1`).rejects.toThrow(/permission denied/i);
+    await expect(app.$executeRaw`UPDATE users SET "fullName" = 'tampered'`).rejects.toThrow(/permission denied/i);
+    await expect(app.$executeRaw`UPDATE users SET "passwordHash" = 'x'`).rejects.toThrow(/permission denied/i);
+    await expect(app.$executeRaw`DELETE FROM users`).rejects.toThrow(/permission denied/i);
+    // A tenant may create only a pending invitation account (no usable password, no flags).
+    await expect(
+      app.$executeRaw`INSERT INTO users (id, email, "fullName", "passwordHash", "updatedAt") VALUES (gen_random_uuid(), 'planted@example.test', 'P', 'x', now())`,
+    ).rejects.toThrow(/pending invitation accounts|permission denied/i);
+    await expect(
+      app.$executeRaw`INSERT INTO users (id, email, "fullName", "updatedAt", "emailVerifiedAt") VALUES (gen_random_uuid(), 'planted2@example.test', 'P', now(), now())`,
+    ).rejects.toThrow(/permission denied/i);
+  });
+
+  it("another firm's role permissions are invisible and cannot be changed", async () => {
+    const [aRole] = await ownerDb.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.rls_bypass', 'on', true)`;
+      return tx.$queryRaw<{ id: string }[]>`SELECT id FROM roles WHERE "organizationId" = ${A.organizationId}::uuid AND key = 'LAWYER'`;
+    });
+    expect(aRole?.id).toBeTruthy();
+    const asB = <T>(fn: (tx: Parameters<Parameters<typeof app.$transaction>[0]>[0]) => Promise<T>) =>
+      app.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.tenant_id', ${B.organizationId}, true)`;
+        return fn(tx);
+      });
+    const seen = await asB((tx) => tx.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM role_permissions WHERE "roleId" = ${aRole!.id}::uuid`);
+    expect(Number(seen[0]?.n)).toBe(0);
+    await expect(
+      asB((tx) => tx.$executeRaw`INSERT INTO role_permissions ("roleId", "permissionId") SELECT ${aRole!.id}::uuid, id FROM permissions WHERE key = 'audit:read'`),
+    ).rejects.toThrow(/row-level security|violates/i);
+    // Without any tenant context nothing is visible at all.
+    expect(Number((await app.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM role_permissions`)[0]?.n)).toBe(0);
+  });
+
+  it('every table with an organizationId column has row-level security enabled and forced', async () => {
+    const rows = await app.$queryRaw<{ table: string; enabled: boolean; forced: boolean }[]>`
+      SELECT c.relname AS "table", c.relrowsecurity AS enabled, c.relforcerowsecurity AS forced
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+       WHERE c.relkind = 'r'
+         AND EXISTS (SELECT 1 FROM information_schema.columns col
+                      WHERE col.table_schema = 'public' AND col.table_name = c.relname AND col.column_name = 'organizationId')`;
+    expect(rows.length).toBeGreaterThan(20);
+    expect(rows.filter((r) => !r.enabled || !r.forced).map((r) => r.table)).toEqual([]);
+  });
 });

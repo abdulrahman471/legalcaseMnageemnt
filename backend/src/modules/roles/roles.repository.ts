@@ -31,6 +31,22 @@ export const rolesRepository = {
   create: (db: Db, data: { organizationId: string; key: string; name: string; description: string | null; isSystem: boolean }) =>
     db.role.create({ data }),
 
+  /** System roles of one firm with their permission keys (role sync; runs with the RLS bypass). */
+  systemRoles: (db: Db, organizationId: string) =>
+    db.role.findMany({
+      where: { organizationId, isSystem: true },
+      select: { id: true, key: true, name: true, description: true, permissions: { select: { permission: { select: { key: true } } } } },
+    }),
+
+  updateMeta: (db: Db, id: string, data: { name: string; description: string | null }) => db.role.update({ where: { id }, data }),
+
+  /** Adds or refreshes every permission key the code defines (new keys must exist before roles use them). */
+  ensurePermissionCatalog: async (db: Db, entries: { key: string; module: string; description: string }[]) => {
+    for (const e of entries) {
+      await db.permission.upsert({ where: { key: e.key }, update: { module: e.module, description: e.description }, create: e });
+    }
+  },
+
   replacePermissions: async (db: Db, roleId: string, permissionIds: string[]) => {
     await db.rolePermission.deleteMany({ where: { roleId } });
     if (permissionIds.length) {

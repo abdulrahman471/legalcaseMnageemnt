@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { addMember, as, createCase, createClient, ownerAsLawyer, registerFirm, type Session } from './helpers';
+import request from 'supertest';
+import { API, PASSWORD, addMember, app, as, createCase, createClient, ownerAsLawyer, registerFirm, tokenFromOutbox, uid, type Session } from './helpers';
 
 /** BL-R1-07 advocate handover (synthetic firms only). */
 
@@ -136,8 +137,70 @@ describe('advocate handover (BL-R1-07)', () => {
     expect((await as(s.leaving).get(`/cases/${s.ledCase}`)).status).toBe(404);
   });
 
+  it('never hands a hearing or task on a matter the recipient cannot open', async () => {
+    const s = await scenario('HandoverRestricted');
+    // Target (a LAWYER) is not on ledCase: hearings/tasks there stay put instead of leaking the matter.
+    const res = await as(s.owner).post(`/lawyers/${s.leaving.lawyerProfileId}/handover`, {
+      toLawyerId: s.target.lawyerProfileId,
+      cases: false,
+      hearings: true,
+      tasks: true,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data.moved).toEqual({ cases: 0, hearings: 0, tasks: 0 });
+    expect(res.body.data.skipped).toEqual({ hearings: 1, tasks: 1 });
+    expect((await as(s.owner).get(`/hearings/${s.futureHearing}`)).body.data.assignedLawyer.id).toBe(s.leaving.lawyerProfileId);
+    expect((await as(s.owner).get(`/tasks/${s.openTask}`)).body.data.assignee.id).toBe(s.leaving.userId);
+    expect((await as(s.target).get(`/tasks/${s.openTask}`)).status).toBe(404);
+  });
+
+  it('a caller limited to assigned matters previews and moves only work on matters they can open (HAND-02)', async () => {
+    const s = await scenario('HandoverCallerScope');
+    const role = await as(s.owner).post('/roles', {
+      name: `Team lead ${uid()}`,
+      permissions: ['org:read', 'users:read', 'lawyers:read', 'lawyers:manage', 'cases:read', 'hearings:read', 'tasks:read'],
+    });
+    expect(role.status).toBe(201);
+    const email = `teamlead.${uid()}@member.test`;
+    expect((await as(s.owner).post('/users/invite', { email, fullName: 'Team Lead', roleId: role.body.data.id })).status).toBe(201);
+    const accepted = await request(app).post(`${API}/auth/accept-invite`).send({ token: tokenFromOutbox(email, '/invite/'), fullName: 'Team Lead', password: PASSWORD });
+    expect(accepted.status).toBe(200);
+    const lead: Session = { token: accepted.body.data.accessToken, userId: accepted.body.data.user.id, email, organizationId: s.owner.organizationId, cookies: [], csrfToken: '' };
+    const profile = await as(s.owner).post('/lawyers', { userId: lead.userId });
+    expect(profile.status).toBe(201);
+    expect((await as(s.owner).post(`/cases/${s.assistedCase}/lawyers`, { lawyerId: profile.body.data.id, assignmentRole: 'ASSISTING' })).status).toBe(201);
+
+    const preview = await as(lead).get(`/lawyers/${s.leaving.lawyerProfileId}/handover-preview`);
+    expect(preview.status).toBe(200);
+    expect(preview.body.data.cases.map((c: { case: { id: string } }) => c.case.id)).toEqual([s.assistedCase]);
+    expect(JSON.stringify(preview.body.data)).not.toContain(s.ledCase); // matters outside the caller's reach stay invisible
+
+    const res = await as(lead).post(`/lawyers/${s.leaving.lawyerProfileId}/handover`, { toLawyerId: s.target.lawyerProfileId, cases: true, hearings: true, tasks: true });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data.moved.cases).toBe(1);
+    expect((await advocates(s.owner, s.ledCase)).find((a) => a.assignmentRole === 'LEAD')?.lawyer.id).toBe(s.leaving.lawyerProfileId);
+    expect((await as(s.owner).get(`/hearings/${s.futureHearing}`)).body.data.assignedLawyer.id).toBe(s.leaving.lawyerProfileId);
+  });
+
+  it('previews, for a chosen recipient, the work that would stay behind', async () => {
+    const s = await scenario('HandoverStaysBehind');
+    const client = await createClient(s.owner);
+    const elsewhere = (await createCase(s.owner, client, { leadLawyerId: s.owner.lawyerProfileId })).id;
+    const h = await as(s.owner).post('/hearings', { caseId: elsewhere, startAt: inDays(9), hearingType: 'MENTION', assignedLawyerId: s.leaving.lawyerProfileId });
+    expect(h.status, JSON.stringify(h.body)).toBe(201);
+
+    const plain = await as(s.owner).get(`/lawyers/${s.leaving.lawyerProfileId}/handover-preview`);
+    expect(plain.body.data.staysBehind).toBeNull();
+    const withTarget = await as(s.owner).get(`/lawyers/${s.leaving.lawyerProfileId}/handover-preview?toLawyerId=${s.target.lawyerProfileId}`);
+    expect(withTarget.status).toBe(200);
+    // The hearing on ledCase travels with the matter; the one on a matter the leaving advocate is not on cannot.
+    expect(withTarget.body.data.staysBehind).toEqual({ hearings: 1, tasks: 0 });
+  });
+
   it('leaves unchecked kinds of work untouched', async () => {
     const s = await scenario('HandoverPartial');
+    // Once the target is on the matter, a hearings-only handover moves exactly the hearing.
+    expect((await as(s.owner).post(`/cases/${s.ledCase}/lawyers`, { lawyerId: s.target.lawyerProfileId, assignmentRole: 'ASSISTING' })).status).toBe(201);
     const res = await as(s.owner).post(`/lawyers/${s.leaving.lawyerProfileId}/handover`, {
       toLawyerId: s.target.lawyerProfileId,
       cases: false,
@@ -146,7 +209,8 @@ describe('advocate handover (BL-R1-07)', () => {
     });
     expect(res.status).toBe(200);
     expect(res.body.data.moved).toEqual({ cases: 0, hearings: 1, tasks: 0 });
-    expect((await advocates(s.owner, s.ledCase))[0]?.lawyer.id).toBe(s.leaving.lawyerProfileId);
+    expect(res.body.data.skipped).toEqual({ hearings: 0, tasks: 0 });
+    expect((await advocates(s.owner, s.ledCase)).find((a) => a.assignmentRole === 'LEAD')?.lawyer.id).toBe(s.leaving.lawyerProfileId);
     expect((await as(s.owner).get(`/tasks/${s.openTask}`)).body.data.assignee.id).toBe(s.leaving.userId);
     expect((await as(s.owner).get(`/hearings/${s.futureHearing}`)).body.data.assignedLawyer.id).toBe(s.target.lawyerProfileId);
 
@@ -179,5 +243,40 @@ describe('advocate handover (BL-R1-07)', () => {
     expect(res.status).toBe(403);
     const preview = await as(s.owner).get(`/lawyers/${s.leaving.lawyerProfileId}/handover-preview`);
     expect(preview.body.data.counts).toEqual({ cases: 3, hearings: 1, tasks: 1 });
+  });
+});
+
+describe('Advocate profile and handover preview disclose only what the caller can open', () => {
+  it('an Associate sees a colleague’s workload count but not the names of matters they cannot open', async () => {
+    const owner = await ownerAsLawyer(await registerFirm('ProfileScope'));
+    const senior = await addMember(owner, 'LAWYER', { lawyer: true, label: 'Senior' });
+    const associate = await addMember(owner, 'ASSOCIATE', { lawyer: true, label: 'Assoc' });
+    const client = await createClient(owner, 'Profile Scope Client');
+    const hidden = await createCase(owner, client, { leadLawyerId: senior.lawyerProfileId, title: 'Restricted matter for profile scope' });
+    const shared = await createCase(owner, client, { leadLawyerId: senior.lawyerProfileId, title: 'Shared matter for profile scope' });
+    expect((await as(owner).post(`/cases/${shared.id}/lawyers`, { lawyerId: associate.lawyerProfileId, assignmentRole: 'ASSISTING' })).status).toBe(201);
+    expect((await as(owner).post('/hearings', { caseId: hidden.id, startAt: inDays(5), hearingType: 'MENTION', assignedLawyerId: senior.lawyerProfileId })).status).toBe(201);
+
+    const asOwner = await as(owner).get(`/lawyers/${senior.lawyerProfileId}`);
+    expect(asOwner.status).toBe(200);
+    expect(asOwner.body.data.assignments.map((a: { case: { id: string } }) => a.case.id).sort()).toEqual([hidden.id, shared.id].sort());
+    expect(asOwner.body.data.upcomingHearings).toHaveLength(1);
+
+    const asAssociate = await as(associate).get(`/lawyers/${senior.lawyerProfileId}`);
+    expect(asAssociate.status).toBe(200);
+    expect(asAssociate.body.data.assignments.map((a: { case: { id: string } }) => a.case.id)).toEqual([shared.id]);
+    expect(asAssociate.body.data.upcomingHearings).toEqual([]);
+    expect(JSON.stringify(asAssociate.body)).not.toContain(hidden.caseRef);
+    expect(JSON.stringify(asAssociate.body)).not.toContain('Restricted matter');
+    // Workload stays a firm-wide number, the same for everyone.
+    expect(asAssociate.body.data.workload).toEqual(asOwner.body.data.workload);
+  });
+
+  it('a handover preview naming an advocate from another firm returns 404', async () => {
+    const s = await scenario('PreviewXFirm');
+    const other = await ownerAsLawyer(await registerFirm('PreviewOther'));
+    const res = await as(s.owner).get(`/lawyers/${s.leaving.lawyerProfileId}/handover-preview?toLawyerId=${other.lawyerProfileId}`);
+    expect(res.status).toBe(404);
+    expect(JSON.stringify(res.body)).not.toContain(other.lawyerProfileId!);
   });
 });

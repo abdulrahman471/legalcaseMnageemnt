@@ -73,6 +73,14 @@ async function resolveAssignee(scope: TenantScope, auth: MemberAuth, assigneeId:
   return assigneeId;
 }
 
+/** A case-linked task may only go to someone who can open that case (otherwise its ref/title leak). */
+async function assertAssigneeCanSeeCase(scope: TenantScope, assigneeId: string | null, caseId: string | null) {
+  if (!assigneeId || !caseId) return;
+  if (!(await casesService.memberCanReadCase(scope, assigneeId, caseId))) {
+    throw unprocessable('The assignee does not have access to this case. Assign them to the case first.');
+  }
+}
+
 async function resolveCase(scope: TenantScope, auth: MemberAuth, caseId: string | null) {
   if (!caseId) return null;
   return casesService.assertCaseAccess(scope, auth, caseId, { write: true });
@@ -140,6 +148,7 @@ export const tasksService = {
     withTenant(actor.auth.organizationId, async (scope) => {
       const caseRef = await resolveCase(scope, actor.auth, body.caseId ?? null);
       const assigneeId = await resolveAssignee(scope, actor.auth, body.assigneeId ?? actor.auth.userId);
+      await assertAssigneeCanSeeCase(scope, assigneeId, caseRef?.id ?? null);
       const task = await tasksRepository.create(scope, {
         title: body.title,
         description: body.description ?? null,
@@ -167,6 +176,15 @@ export const tasksService = {
       const caseRef = body.caseId !== undefined ? await resolveCase(scope, actor.auth, body.caseId) : undefined;
       const assigneeChanged = body.assigneeId !== undefined && body.assigneeId !== before.assigneeId;
       const assigneeId = assigneeChanged ? await resolveAssignee(scope, actor.auth, body.assigneeId ?? null) : undefined;
+      // A form resending the same case must not block an ordinary edit (title, due date).
+      const caseChanged = caseRef !== undefined && (caseRef?.id ?? null) !== before.caseId;
+      if (assigneeChanged || caseChanged) {
+        await assertAssigneeCanSeeCase(
+          scope,
+          assigneeChanged ? (assigneeId ?? null) : before.assigneeId,
+          caseRef !== undefined ? (caseRef?.id ?? null) : before.caseId,
+        );
+      }
 
       const updated = await tasksRepository.update(scope, id, {
         ...(body.title !== undefined ? { title: body.title } : {}),

@@ -16,11 +16,11 @@ generator client {
 }
 
 datasource db {
-  provider  = "postgresql"
+  provider          = "postgresql"
   // Runtime connection: the NON-superuser role (lexflow_app) so Row-Level Security applies.
-  url       = env("DATABASE_URL")
+  url               = env("DATABASE_URL")
   // Migration connection: lexflow_migrator, the NON-superuser owner of the schema (prisma migrate, seed).
-  directUrl = env("DIRECT_DATABASE_URL")
+  directUrl         = env("DIRECT_DATABASE_URL")
   // Scratch database for `prisma migrate dev` only, owned by the migrator (which has no CREATEDB).
   shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
 }
@@ -167,7 +167,8 @@ enum LawyerAvailability {
 model User {
   id               String    @id @default(uuid()) @db.Uuid
   email            String    @unique @db.VarChar(254)
-  passwordHash     String
+  /// '' marks a pending invitation (no password yet). Never readable by the tenant runtime role.
+  passwordHash     String    @default("")
   fullName         String    @db.VarChar(120)
   phone            String?   @db.VarChar(20)
   emailVerifiedAt  DateTime?
@@ -192,6 +193,8 @@ model User {
   documentsUploaded   Document[]               @relation("DocumentUploader")
   documentsDeleted    Document[]               @relation("DocumentDeletedBy")
   versionsUploaded    DocumentVersion[]
+  aiOutputsCreated    AiOutput[]               @relation("AiOutputCreator")
+  aiOutputsReviewed   AiOutput[]               @relation("AiOutputReviewer")
   documentAccessLogs  DocumentAccessLog[]
   tasksAssigned       Task[]                   @relation("TaskAssignee")
   tasksCreated        Task[]                   @relation("TaskCreator")
@@ -259,56 +262,62 @@ model PasswordResetToken {
 // ----------------------------------------------------------------------------- Organizations & RBAC
 
 model Organization {
-  id                  String    @id @default(uuid()) @db.Uuid
-  name                String    @db.VarChar(160)
-  slug                String    @unique @db.VarChar(80)
-  email               String?   @db.VarChar(254)
-  phone               String?   @db.VarChar(20)
-  address             String?   @db.VarChar(400)
-  city                String?   @db.VarChar(80)
-  state               String?   @db.VarChar(80)
-  jurisdictionDefault String    @default("IN") @db.VarChar(8)
-  timezone            String    @default("Asia/Kolkata") @db.VarChar(64)
-  subscriptionTier    String    @default("FREE") @db.VarChar(20)
-  retentionDays       Int       @default(2555)
-  caseRefPrefix       String    @default("LF") @db.VarChar(10)
-  nextCaseSeq         Int       @default(1)
-  isActive            Boolean   @default(true)
+  id                    String    @id @default(uuid()) @db.Uuid
+  name                  String    @db.VarChar(160)
+  slug                  String    @unique @db.VarChar(80)
+  email                 String?   @db.VarChar(254)
+  phone                 String?   @db.VarChar(20)
+  address               String?   @db.VarChar(400)
+  city                  String?   @db.VarChar(80)
+  state                 String?   @db.VarChar(80)
+  jurisdictionDefault   String    @default("IN") @db.VarChar(8)
+  timezone              String    @default("Asia/Kolkata") @db.VarChar(64)
+  subscriptionTier      String    @default("FREE") @db.VarChar(20)
+  retentionDays         Int       @default(2555)
+  caseRefPrefix         String    @default("LF") @db.VarChar(10)
+  nextCaseSeq           Int       @default(1)
+  isActive              Boolean   @default(true)
   /// AI matter assistant: off until the firm owner opts in (docs/security/AI_ASSISTANT.md).
   aiAssistantEnabled    Boolean   @default(false)
   /// Send real party/client names to the AI provider instead of placeholders. Off by default.
   aiIncludePartyNames   Boolean   @default(false)
+  /// Matter intelligence: send extracted document text (excerpts) to the AI provider. A separate,
+  /// stricter opt-in than aiAssistantEnabled, because document contents are the most sensitive data.
+  aiDocumentTextEnabled Boolean   @default(false)
   aiSettingsUpdatedAt   DateTime?
   aiSettingsUpdatedById String?   @db.Uuid
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
-  deletedAt           DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  deletedAt             DateTime?
 
-  roles             Role[]
-  memberships       OrganizationMembership[]
-  clients           Client[]
-  clientContacts    ClientContact[]
-  lawyerProfiles    LawyerProfile[]
-  staffProfiles     StaffProfile[]
-  cases             Case[]
-  caseParties       CaseParty[]
-  caseLawyers       CaseLawyer[]
-  caseNotes         CaseNote[]
-  caseEvents        CaseEvent[]
-  courts            Court[]
-  courtLocations    CourtLocation[]
-  courtrooms        Courtroom[]
-  courtReferences   CourtCaseReference[]
-  hearings          Hearing[]
-  hearingAttendees  HearingParticipant[]
-  documents         Document[]
-  documentVersions  DocumentVersion[]
-  documentAccess    DocumentAccessLog[]
-  tasks             Task[]
-  taskDependencies  TaskDependency[]
-  taskComments      TaskComment[]
-  notifications     Notification[]
-  auditLogs         AuditLog[]
+  roles               Role[]
+  memberships         OrganizationMembership[]
+  clients             Client[]
+  clientContacts      ClientContact[]
+  lawyerProfiles      LawyerProfile[]
+  staffProfiles       StaffProfile[]
+  cases               Case[]
+  caseParties         CaseParty[]
+  caseLawyers         CaseLawyer[]
+  caseNotes           CaseNote[]
+  caseEvents          CaseEvent[]
+  courts              Court[]
+  courtLocations      CourtLocation[]
+  courtrooms          Courtroom[]
+  courtReferences     CourtCaseReference[]
+  hearings            Hearing[]
+  hearingAttendees    HearingParticipant[]
+  documents           Document[]
+  documentVersions    DocumentVersion[]
+  documentExtractions DocumentExtraction[]
+  documentChunks      DocumentChunk[]
+  aiOutputs           AiOutput[]
+  documentAccess      DocumentAccessLog[]
+  tasks               Task[]
+  taskDependencies    TaskDependency[]
+  taskComments        TaskComment[]
+  notifications       Notification[]
+  auditLogs           AuditLog[]
 
   @@index([isActive])
   @@map("organizations")
@@ -614,6 +623,7 @@ model Case {
   courtReferences CourtCaseReference[]
   hearings        Hearing[]
   documents       Document[]
+  aiOutputs       AiOutput[]
   tasks           Task[]
 
   @@unique([organizationId, caseRef])
@@ -819,13 +829,15 @@ model Document {
   updatedAt      DateTime           @updatedAt
   deletedAt      DateTime?
 
-  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  case         Case?               @relation(fields: [organizationId, caseId], references: [organizationId, id], onDelete: Restrict)
-  client       Client?             @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Restrict)
-  uploadedBy   User                @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
-  deletedBy    User?               @relation("DocumentDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  case         Case?                @relation(fields: [organizationId, caseId], references: [organizationId, id], onDelete: Restrict)
+  client       Client?              @relation(fields: [organizationId, clientId], references: [organizationId, id], onDelete: Restrict)
+  uploadedBy   User                 @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  deletedBy    User?                @relation("DocumentDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
   versions     DocumentVersion[]
   accessLogs   DocumentAccessLog[]
+  extractions  DocumentExtraction[]
+  chunks       DocumentChunk[]
 
   @@unique([organizationId, id])
   @@index([organizationId, caseId, category])
@@ -847,11 +859,16 @@ model DocumentVersion {
   sha256Checksum   String   @db.Char(64)
   createdAt        DateTime @default(now())
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  document     Document     @relation(fields: [organizationId, documentId], references: [organizationId, id], onDelete: Restrict)
-  uploadedBy   User         @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  document     Document             @relation(fields: [organizationId, documentId], references: [organizationId, id], onDelete: Restrict)
+  uploadedBy   User                 @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+  /// At most one: document_extractions is unique on (organizationId, versionId).
+  extractions  DocumentExtraction[]
 
   @@unique([documentId, versionNumber])
+  @@unique([organizationId, id])
+  /// Target of the extraction's composite key: document, version id and number must agree.
+  @@unique([organizationId, documentId, id, versionNumber])
   @@index([organizationId, documentId])
   @@map("document_versions")
 }
@@ -989,4 +1006,124 @@ model AuditLog {
   @@index([organizationId, resourceType, resourceId])
   @@index([organizationId, actorUserId])
   @@map("audit_logs")
+}
+
+// ----------------------------------------------------------------------------- Document intelligence (R3 slice)
+
+enum ExtractionStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+  UNSUPPORTED
+}
+
+enum ExtractionMethod {
+  PDF_TEXT
+  PDF_OCR
+  DOCX
+  TEXT
+  IMAGE_OCR
+}
+
+/// One text-extraction job per document version. Processed by the background extraction worker,
+/// never inside a request. errorCode is a fixed code (no document text, no stack trace).
+model DocumentExtraction {
+  id             String            @id @default(uuid()) @db.Uuid
+  organizationId String            @db.Uuid
+  documentId     String            @db.Uuid
+  versionId      String            @db.Uuid
+  versionNumber  Int
+  status         ExtractionStatus  @default(QUEUED)
+  method         ExtractionMethod?
+  pageCount      Int?
+  ocrPageCount   Int?
+  charCount      Int?
+  errorCode      String?           @db.VarChar(40)
+  attempts       Int               @default(0)
+  queuedAt       DateTime          @default(now())
+  startedAt      DateTime?
+  completedAt    DateTime?
+  lockedUntil    DateTime?
+  /// Fencing token of the worker that holds the job; a new claim replaces it, so a stalled worker cannot write.
+  claimToken     String?           @db.Uuid
+  /// status IN (QUEUED, PROCESSING). Kept by a database trigger, never written by the app; it exists
+  /// because a boolean comparison is leakproof and can use an index under row-level security.
+  isPending      Boolean           @default(true)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  document     Document        @relation(fields: [organizationId, documentId], references: [organizationId, id], onDelete: Restrict)
+  version      DocumentVersion @relation(fields: [organizationId, documentId, versionId, versionNumber], references: [organizationId, documentId, id, versionNumber], onDelete: Restrict)
+  chunks       DocumentChunk[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, versionId])
+  @@unique([organizationId, documentId, id, versionNumber])
+  @@index([isPending, queuedAt])
+  @@index([organizationId, documentId])
+  /// Fair claiming: when each firm last had a job started.
+  @@index([organizationId, startedAt])
+  @@map("document_extractions")
+}
+
+/// Extracted text, split per page (PDF and images) or per section (DOCX, TXT), with its position so
+/// answers can cite "document, page". Read only through the document's own access rules.
+model DocumentChunk {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  documentId     String   @db.Uuid
+  extractionId   String   @db.Uuid
+  versionNumber  Int
+  /// 1-based page for PDFs and images; section number for DOCX/TXT (see pageIsSection).
+  pageNumber     Int
+  pageIsSection  Boolean  @default(false)
+  chunkIndex     Int
+  text           String
+  charCount      Int
+  createdAt      DateTime @default(now())
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  document     Document           @relation(fields: [organizationId, documentId], references: [organizationId, id], onDelete: Restrict)
+  extraction   DocumentExtraction @relation(fields: [organizationId, documentId, extractionId, versionNumber], references: [organizationId, documentId, id, versionNumber], onDelete: Cascade)
+
+  @@unique([extractionId, pageNumber, chunkIndex])
+  @@index([organizationId, documentId, versionNumber])
+  @@map("document_chunks")
+}
+
+enum AiOutputStatus {
+  DRAFT
+  APPROVED
+  REJECTED
+}
+
+/// A stored AI draft for a matter (answers, chronologies, briefs). Nothing is relied on until a lawyer
+/// approves it; approval and rejection are audited. contentJson holds the checked draft and its sources.
+model AiOutput {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @db.Uuid
+  caseId         String         @db.Uuid
+  kind           String         @db.VarChar(30)
+  status         AiOutputStatus @default(DRAFT)
+  question       String?        @db.VarChar(1000)
+  title          String         @db.VarChar(200)
+  contentJson    Json
+  provider       String         @db.VarChar(40)
+  model          String         @db.VarChar(80)
+  createdById    String         @db.Uuid
+  reviewedById   String?        @db.Uuid
+  reviewedAt     DateTime?
+  reviewNote     String?        @db.VarChar(1000)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  case         Case         @relation(fields: [organizationId, caseId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    User         @relation("AiOutputCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  reviewedBy   User?        @relation("AiOutputReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, caseId, createdAt])
+  @@map("ai_outputs")
 }

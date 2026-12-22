@@ -5,6 +5,7 @@ import {
   createLawyerBody,
   createStaffBody,
   handoverBody,
+  handoverPreviewQuery,
   listLawyersQuery,
   listStaffQuery,
   updateLawyerBody,
@@ -20,7 +21,11 @@ r.post('/staff', { summary: 'Create a staff profile for a member', permission: '
 r.patch('/staff/:id', { summary: 'Update a staff profile', permission: 'lawyers:manage', params: idParams, body: updateStaffBody }, c.updateStaff);
 r.get('/:id', { summary: 'Advocate detail: assignments & upcoming hearings', permission: 'lawyers:read', params: idParams }, c.get);
 r.patch('/:id', { summary: 'Update an advocate profile', permission: 'lawyers:manage', params: idParams, body: updateLawyerBody }, c.update);
-r.get('/:id/handover-preview', { summary: 'Preview the work an advocate handover would move', permission: 'lawyers:manage', params: idParams }, c.handoverPreview);
+r.get(
+  '/:id/handover-preview',
+  { summary: 'Preview the work an advocate handover would move', permission: 'lawyers:manage', params: idParams, query: handoverPreviewQuery },
+  c.handoverPreview,
+);
 r.post('/:id/handover', { summary: "Hand over an advocate's matters, future hearings and open tasks to another advocate", permission: 'lawyers:manage', params: idParams, body: handoverBody }, c.handover);
 
 export const lawyersRouter = r.router;

@@ -14,6 +14,7 @@ import {
   signAccessToken,
   verifyPassword,
 } from '../../shared/security/crypto';
+import { verificationDeadline } from '../../shared/security/email-verification';
 import { auditService } from '../audit/audit.service';
 import { rolesService } from '../roles/roles.service';
 import { authRepository } from './auth.repository';
@@ -47,6 +48,42 @@ async function commitThenThrow<T>(work: Promise<T | DeferredError>): Promise<T> 
   return result;
 }
 
+/**
+ * Counts one wrong password against the account with an atomic increment (parallel guesses cannot
+ * all read the same count) and locks it on the MAX_FAILED_LOGINS-th failure. Shared by sign-in,
+ * change-password and accept-invite so every password check feeds the same lockout.
+ */
+async function registerPasswordFailure(
+  db: Db,
+  userId: string,
+  meta: RequestMeta,
+  failedAction: string,
+  reason: string,
+): Promise<void> {
+  const after = await authRepository.updateUser(db, userId, { failedLoginCount: { increment: 1 } });
+  const lock = after.failedLoginCount >= MAX_FAILED_LOGINS;
+  if (lock) {
+    await authRepository.updateUser(db, userId, {
+      failedLoginCount: 0,
+      lockedUntil: new Date(Date.now() + LOCKOUT_MINUTES * 60000),
+    });
+  }
+  await auditService.recordIdentity(db, meta, {
+    action: lock ? 'auth.account_locked' : failedAction,
+    resourceType: 'User',
+    resourceId: userId,
+    actorUserId: userId,
+    metadata: { reason, attempt: after.failedLoginCount },
+  });
+}
+
+function assertNotLocked(user: { lockedUntil: Date | null }): void {
+  if (user.lockedUntil && user.lockedUntil > new Date()) {
+    const minutes = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000);
+    throw new AppError(423, 'ACCOUNT_LOCKED', `Too many failed attempts. Try again in ${minutes} minute(s) or reset your password.`);
+  }
+}
+
 function slugify(name: string): string {
   return (
     name
@@ -70,6 +107,7 @@ async function buildCurrentUser(db: Db, user: User, activeOrganizationId: string
     fullName: user.fullName,
     phone: user.phone,
     emailVerified: user.emailVerifiedAt !== null,
+    emailVerificationDeadline: verificationDeadline(user),
     lastLoginAt: user.lastLoginAt,
     createdAt: user.createdAt,
     memberships: memberships.map((m) => ({
@@ -132,15 +170,31 @@ export const authService = {
   /** REQ-AUTH-001 + Journey 1: creates the user, the firm, its system roles and the owner membership atomically. */
   register: (body: RegisterBody, meta: RequestMeta) =>
     withSystem(async (db) => {
-      if (await authRepository.findUserByEmail(db, body.email)) {
+      // TEAM-08: an invitation that was revoked or expired leaves a passwordless account. Registering
+      // claims it instead of locking the address out for good. The claim proves nothing about the
+      // mailbox, so the address still has to be verified, exactly as for a brand-new sign-up.
+      // While an invitation is still open, its emailed link is the only way in: otherwise anyone
+      // could put their own password on an invitee's account before the invitee accepts.
+      const existing = await authRepository.findUserByEmail(db, body.email);
+      if (existing && (existing.deletedAt || existing.passwordHash !== PENDING_PASSWORD)) {
         throw conflict('An account with this email already exists. Sign in instead.');
       }
-      const user = await authRepository.createUser(db, {
-        email: body.email,
-        fullName: body.fullName,
-        phone: body.phone ?? null,
-        passwordHash: await hashPassword(body.password),
-      });
+      if (existing && (await authRepository.hasOpenInvitation(db, existing.id))) {
+        throw new AppError(
+          409,
+          'INVITATION_PENDING',
+          'This email address has an open invitation to a firm. Use the link in the invitation email to set up your account.',
+        );
+      }
+      const profile = { fullName: body.fullName, phone: body.phone ?? null, passwordHash: await hashPassword(body.password) };
+      let user: User;
+      if (existing) {
+        const claimed = await authRepository.claimPendingUser(db, existing.id, profile);
+        if (claimed.count !== 1) throw conflict('An account with this email already exists. Sign in instead.');
+        user = (await authRepository.findUserById(db, existing.id))!;
+      } else {
+        user = await authRepository.createUser(db, { email: body.email, ...profile });
+      }
 
       let slug = slugify(body.organizationName);
       while (await authRepository.slugExists(db, slug)) {
@@ -162,7 +216,11 @@ export const authService = {
         action: 'organization.register',
         resourceType: 'Organization',
         resourceId: org.id,
-        after: { organization: { name: org.name, slug: org.slug }, owner: { email: user.email, fullName: user.fullName } },
+        after: {
+          organization: { name: org.name, slug: org.slug },
+          owner: { email: user.email, fullName: user.fullName },
+          claimedPendingAccount: existing !== null,
+        },
       });
       await sendVerificationEmail(db, user);
       return issueSession(db, user, meta, org.id);
@@ -184,25 +242,10 @@ export const authService = {
         return new DeferredError(invalid);
       }
 
-      if (user.lockedUntil && user.lockedUntil > new Date()) {
-        const minutes = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000);
-        throw new AppError(423, 'ACCOUNT_LOCKED', `Too many failed attempts. Try again in ${minutes} minute(s) or reset your password.`);
-      }
+      assertNotLocked(user);
 
       if (!(await verifyPassword(user.passwordHash, body.password))) {
-        const failed = user.failedLoginCount + 1;
-        const lock = failed >= MAX_FAILED_LOGINS;
-        await authRepository.updateUser(db, user.id, {
-          failedLoginCount: lock ? 0 : failed,
-          lockedUntil: lock ? new Date(Date.now() + LOCKOUT_MINUTES * 60000) : user.lockedUntil,
-        });
-        await auditService.recordIdentity(db, meta, {
-          action: lock ? 'auth.account_locked' : 'auth.login_failed',
-          resourceType: 'User',
-          resourceId: user.id,
-          actorUserId: user.id,
-          metadata: { reason: 'bad_password', attempt: failed },
-        });
+        await registerPasswordFailure(db, user.id, meta, 'auth.login_failed', 'bad_password');
         return new DeferredError(invalid);
       }
 
@@ -334,13 +377,24 @@ export const authService = {
       return buildCurrentUser(db, updated, null);
     }),
 
+  /**
+   * A stolen access token must not become an unlimited password oracle: wrong current passwords count
+   * towards the same lockout as sign-in, and a locked account cannot change its password here.
+   */
   changePassword: (user: AuthUser, currentPassword: string, newPassword: string, meta: RequestMeta) =>
-    withSystem(async (db) => {
+    commitThenThrow(withSystem(async (db) => {
       const row = await authRepository.findUserById(db, user.userId);
-      if (!row || !(await verifyPassword(row.passwordHash, currentPassword))) {
-        throw new AppError(400, 'INVALID_CURRENT_PASSWORD', 'Current password is incorrect');
+      if (!row) throw unauthorized('Your session is no longer valid');
+      assertNotLocked(row);
+      if (!(await verifyPassword(row.passwordHash, currentPassword))) {
+        await registerPasswordFailure(db, row.id, meta, 'auth.password_change_failed', 'bad_current_password');
+        return new DeferredError(new AppError(400, 'INVALID_CURRENT_PASSWORD', 'Current password is incorrect'));
       }
-      await authRepository.updateUser(db, user.userId, { passwordHash: await hashPassword(newPassword) });
+      await authRepository.updateUser(db, user.userId, {
+        passwordHash: await hashPassword(newPassword),
+        failedLoginCount: 0,
+        lockedUntil: null,
+      });
       // Every OTHER device is signed out; this one keeps working.
       const revoked = await authRepository.revokeAllForUser(db, user.userId, 'PASSWORD_CHANGED', user.tokenFamilyId);
       await auditService.recordIdentity(db, meta, {
@@ -351,7 +405,7 @@ export const authService = {
         metadata: { otherSessionsRevoked: revoked.count },
       });
       return { changed: true, otherSessionsRevoked: revoked.count };
-    }),
+    })),
 
   verifyEmail: (token: string, meta: RequestMeta) =>
     withSystem(async (db) => {
@@ -412,6 +466,8 @@ export const authService = {
         failedLoginCount: 0,
         lockedUntil: null,
       });
+      // The link reached the mailbox, which is what verification proves.
+      await authRepository.markEmailVerifiedIfUnset(db, row.userId);
       const revoked = await authRepository.revokeAllForUser(db, row.userId, 'PASSWORD_RESET');
       await auditService.recordIdentity(db, meta, {
         actorUserId: row.userId,
@@ -483,7 +539,7 @@ export const authService = {
    * ownership, so the email is marked verified). Existing users confirm with their current password.
    */
   acceptInvite: (body: AcceptInviteBody, meta: RequestMeta) =>
-    withSystem(async (db) => {
+    commitThenThrow(withSystem(async (db): Promise<IssuedSession | DeferredError> => {
       const invite = await authRepository.findInvite(db, sha256(body.token));
       if (
         !invite ||
@@ -501,13 +557,25 @@ export const authService = {
         if (!body.fullName) throw badRequest('Full name is required', [{ path: 'fullName', message: 'Required' }]);
         const pw = strongPassword().safeParse(body.password);
         if (!pw.success) throw badRequest('Password does not meet the policy', [{ path: 'password', message: pw.error.issues[0]!.message }]);
-        user = await authRepository.updateUser(db, user.id, {
+        // Conditional, so a registration that claimed this account a moment earlier is not overwritten.
+        const claimed = await authRepository.claimPendingUser(db, user.id, {
           fullName: body.fullName,
           passwordHash: await hashPassword(body.password),
           emailVerifiedAt: new Date(),
         });
-      } else if (!(await verifyPassword(user.passwordHash, body.password))) {
-        throw new AppError(401, 'INVALID_CREDENTIALS', 'Incorrect password for this account');
+        if (claimed.count !== 1) {
+          throw conflict('This account was set up a moment ago. Sign in with its password to accept the invitation.');
+        }
+        user = (await authRepository.findUserById(db, user.id))!;
+      } else {
+        // An existing account confirms with its password: same lockout as sign-in.
+        assertNotLocked(user);
+        if (!(await verifyPassword(user.passwordHash, body.password))) {
+          await registerPasswordFailure(db, user.id, meta, 'auth.login_failed', 'bad_password_accept_invite');
+          return new DeferredError(new AppError(401, 'INVALID_CREDENTIALS', 'Incorrect password for this account'));
+        }
+        // The invitation reached this mailbox, which is what verification proves.
+        await authRepository.markEmailVerifiedIfUnset(db, user.id);
       }
       if (user.isSuspended) throw new AppError(403, 'ACCOUNT_SUSPENDED', 'This account has been suspended');
 
@@ -522,5 +590,5 @@ export const authService = {
       });
       const fresh = await authRepository.updateUser(db, user.id, { lastLoginAt: new Date() });
       return issueSession(db, fresh, meta, invite.organizationId);
-    }),
+    })),
 };

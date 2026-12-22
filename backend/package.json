@@ -19,7 +19,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "openapi": "tsx scripts/export-openapi.ts",
-    "pii:backfill": "tsx scripts/backfill-pii.ts"
+    "pii:backfill": "tsx scripts/backfill-pii.ts",
+    "roles:sync": "tsx scripts/sync-system-roles.ts",
+    "worker": "tsx src/worker.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

@@ -18,6 +18,21 @@ import { decryptPii, encryptPii, needsReencryption } from './pii';
  * - Unreadable ciphertexts (unknown key, tampering) are counted and left untouched.
  * - Only counts are returned; no PAN value is ever printed or logged.
  */
+/**
+ * The bypass flag only works for the roles named in lexflow_rls_bypass() (system and the migrating
+ * owner). Under any other role FORCE RLS silently returns zero rows, and a backfill would report
+ * "scanned 0" and exit successfully while plaintext stays in place. Refuse instead.
+ */
+async function assertBypassEffective(tx: { $queryRaw: <T>(q: TemplateStringsArray, ...v: unknown[]) => Promise<T> }): Promise<void> {
+  const [row] = await tx.$queryRaw<{ ok: boolean; role: string }[]>`SELECT lexflow_rls_bypass() AS ok, current_user::text AS role`;
+  if (!row?.ok) {
+    throw new Error(
+      `PII backfill refused: the database role "${row?.role ?? 'unknown'}" cannot bypass row-level security, so it would see no clients. ` +
+        'Run it with DIRECT_DATABASE_URL set to the migration owner (lexflow_migrator) or the system role.',
+    );
+  }
+}
+
 export interface PiiBackfillOptions {
   apply: boolean;
   /** Limit to one firm (operational roll-out or tests). */
@@ -45,6 +60,7 @@ export async function runPiiBackfill(owner: PrismaClient, opts: PiiBackfillOptio
   for (;;) {
     const rows: Row[] = await owner.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.rls_bypass', 'on', true)`;
+      await assertBypassEffective(tx);
       return tx.client.findMany({
         where: {
           ...(opts.organizationId ? { organizationId: opts.organizationId } : {}),
@@ -96,6 +112,7 @@ export async function runPiiBackfill(owner: PrismaClient, opts: PiiBackfillOptio
     await owner.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT set_config('app.rls_bypass', 'on', true)`;
+        await assertBypassEffective(tx);
         for (const w of writes) {
           // Conditional: only if the row still holds exactly what was read.
           const { count } = await tx.client.updateMany({

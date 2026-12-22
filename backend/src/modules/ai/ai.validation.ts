@@ -28,6 +28,8 @@ export const aiSettingsBody = z
     enabled: z.boolean(),
     /** Send real party names instead of placeholders. Off by default. */
     includePartyNames: z.boolean().optional(),
+    /** Send excerpts of extracted document text for matter intelligence questions. Off by default. */
+    documentTextEnabled: z.boolean().optional(),
   })
   .strict();
 export type AiSettingsBody = z.infer<typeof aiSettingsBody>;

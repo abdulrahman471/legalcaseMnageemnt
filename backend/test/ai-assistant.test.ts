@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AiProviderError, setDraftProviderForTests, type DraftOutput, type DraftProvider, type DraftRequest } from '../src/shared/ai/provider';
 import { Pseudonymiser } from '../src/shared/ai/pseudonymise';
-import { addMember, as, createCase, registerFirm, uid, type Session } from './helpers';
+import { addMember, as, createCase, registerFirm, tinyPdf, uid, type Session } from './helpers';
 
 /**
  * Matter assistant. A fake provider stands in for the AI service, so these tests prove LEXFLOW's own
@@ -13,11 +13,14 @@ class FakeProvider implements DraftProvider {
   readonly model = 'fake-model-1';
   calls: DraftRequest[] = [];
   reply: (req: DraftRequest) => DraftOutput = () => ({ summary: 'Nothing to report.', sections: [], openQuestions: [] });
+  /** Simulates a bug or crash inside the adapter (not a classified provider error). */
+  crash = false;
   fail: AiProviderError | null = null;
 
   async draft(req: DraftRequest) {
     this.calls.push(req);
     if (this.fail) throw this.fail;
+    if (this.crash) throw new TypeError('adapter exploded');
     return { output: this.reply(req), model: this.model, usage: { inputTokens: 1200, outputTokens: 300 } };
   }
 
@@ -261,6 +264,116 @@ describe('AI matter assistant', () => {
     expect(steps.body.data).toMatchObject({ kind: 'next_steps', dataSent: { notesIncluded: true } });
     expect(fake.last.prompt).toMatch(/type="note"/);
     expect(fake.last.prompt).toContain('Each point is ONE action that could become a task');
+  });
+
+  it('keeps internal working detail out of a client update', async () => {
+    const owner = await registerFirm('AiClientUpdate');
+    await enable(owner);
+    const m = await matter(owner);
+    const secretTitle = `Settlement floor memo ${uid()}`;
+    const doc = await as(owner).upload('/documents', { caseId: m.id, category: 'OTHER', title: secretTitle, visibility: 'PRIVATE' }, { name: 'memo.pdf', content: tinyPdf(), type: 'application/pdf' });
+    expect(doc.status).toBe(201);
+    const detail = `Call opposing counsel quietly about ${uid()}`;
+    expect((await as(owner).post('/tasks', { title: 'Internal follow-up', description: detail, caseId: m.id })).status).toBe(201);
+
+    const teamTitle = `Draft cross on PW-2 weaknesses ${uid()}`;
+    const teamDoc = await as(owner).upload('/documents', { caseId: m.id, category: 'OTHER', title: teamTitle, visibility: 'TEAM' }, { name: 'cross.pdf', content: tinyPdf(), type: 'application/pdf' });
+    expect(teamDoc.status).toBe(201);
+    const clientTitle = `Certified copy of plaint ${uid()}`;
+    const clientDoc = await as(owner).upload('/documents', { caseId: m.id, category: 'OTHER', title: clientTitle, visibility: 'CLIENT_VISIBLE' }, { name: 'plaint.pdf', content: tinyPdf(), type: 'application/pdf' });
+    expect(clientDoc.status, JSON.stringify(clientDoc.body)).toBe(201);
+    const taskTitle = `Chase client for unpaid fees ${uid()}`;
+    expect((await as(owner).post('/tasks', { title: taskTitle, caseId: m.id })).status).toBe(201);
+
+    expect((await draft(owner, m.id, { kind: 'client_update' })).status).toBe(200);
+    const sent = fake.last.prompt;
+    expect(sent).not.toContain(secretTitle);
+    expect(sent).not.toContain(teamTitle); // internal working papers stay out
+    expect(sent).not.toContain(detail);
+    expect(sent).not.toContain(taskTitle); // no tasks at all in a client update
+    expect(sent).not.toContain('has not paid for work done'); // case description is internal
+    expect(sent).not.toMatch(/Task created|Document uploaded/i);
+    expect(sent).toContain(clientTitle);
+
+    // The internal brief still sees them (the owner may read private documents).
+    expect((await draft(owner, m.id, { kind: 'case_brief' })).status).toBe(200);
+    expect(fake.last.prompt).toContain(secretTitle);
+    expect(fake.last.prompt).toContain(detail);
+  });
+
+  it('never leaks a removed party through the timeline', async () => {
+    const owner = await registerFirm('AiRemovedParty');
+    await enable(owner);
+    const m = await matter(owner);
+    const gone = `Ramesh Kulkarni ${uid()}`;
+    const added = await as(owner).post(`/cases/${m.id}/parties`, { name: gone, partyRole: 'RESPONDENT' });
+    expect(added.status).toBe(201);
+    expect((await as(owner).delete(`/cases/${m.id}/parties/${added.body.data.id}`)).status).toBe(200);
+    expect((await draft(owner, m.id, { kind: 'case_brief' })).status).toBe(200);
+    expect(fake.last.prompt).not.toContain(gone);
+    expect(fake.last.prompt).toMatch(/Party removed/);
+  });
+
+  it('keeps typed adjournment and cancellation reasons out of every draft', async () => {
+    const owner = await registerFirm('AiReasons');
+    await enable(owner);
+    const m = await matter(owner);
+    const past = await as(owner).post('/hearings', { caseId: m.id, startAt: inDays(-2), hearingType: 'MENTION', purpose: 'Arguments' });
+    expect(past.status, JSON.stringify(past.body)).toBe(201);
+    const adjourned = `Adv. Mehta unprepared; client yet to pay fees ${uid()}`;
+    const pastId = (past.body.data.hearing?.id ?? past.body.data.id) as string;
+    const out = await as(owner).post(`/hearings/${pastId}/outcome`, { status: 'ADJOURNED', adjournmentReason: adjourned, nextDateAwaited: true });
+    expect(out.status, JSON.stringify(out.body)).toBe(200);
+    const cancelled = `Opponent Ramesh Kulkarni settled privately ${uid()}`;
+    expect((await as(owner).post(`/hearings/${m.hearingId}/cancel`, { reason: cancelled })).status).toBe(200);
+
+    expect((await draft(owner, m.id, { kind: 'client_update' })).status).toBe(200);
+    expect(fake.last.prompt).not.toContain(adjourned);
+    expect(fake.last.prompt).not.toContain(cancelled);
+    expect(fake.last.prompt).toMatch(/Hearing adjourned/);
+
+    expect((await draft(owner, m.id, { kind: 'case_brief' })).status).toBe(200);
+    expect(fake.last.prompt).not.toContain(`Hearing cancelled — ${cancelled.slice(0, 20)}`); // not via the timeline title
+    expect(fake.last.prompt).toMatch(/Hearing cancelled/);
+  });
+
+  it('treats an empty reply or an adapter crash as a failure, and audits both', async () => {
+    const owner = await registerFirm('AiEmpty');
+    await enable(owner);
+    const m = await matter(owner);
+
+    fake.reply = () => ({ summary: '   ', sections: [], openQuestions: [] });
+    const empty = await draft(owner, m.id, { kind: 'case_brief' });
+    expect(empty.status).toBe(502);
+    expect(empty.body.error.code).toBe('AI_INVALID_OUTPUT');
+
+    fake.crash = true;
+    const crashed = await draft(owner, m.id, { kind: 'case_brief' });
+    expect(crashed.status).toBe(500);
+    expect(JSON.stringify(crashed.body)).not.toContain('adapter exploded'); // no internals leak
+
+    const audit = await as(owner).get(`/audit-logs?resourceId=${m.id}`);
+    const reasons = audit.body.data
+      .filter((a: { action: string }) => a.action === 'ai.draft_failed')
+      .map((f: { metadataJson: { reason: string } }) => f.metadataJson.reason)
+      .sort();
+    expect(reasons).toEqual(['empty_output', 'unexpected']);
+  });
+
+  it('audits a failure that happens after the provider replied (AI-08: post-processing)', async () => {
+    const owner = await registerFirm('AiPostProcess');
+    await enable(owner);
+    const m = await matter(owner);
+    // A malformed reply that slips past the adapter makes the citation check throw.
+    fake.reply = () => ({ summary: 'Status', sections: null, openQuestions: [] }) as never;
+    const res = await draft(owner, m.id, { kind: 'case_brief' });
+    expect(res.status).toBe(500);
+
+    const audit = await as(owner).get(`/audit-logs?resourceId=${m.id}`);
+    const failed = audit.body.data.filter((a: { action: string }) => a.action === 'ai.draft_failed');
+    expect(failed.map((f: { metadataJson: { reason: string } }) => f.metadataJson.reason)).toEqual(['post_processing']);
+    expect(audit.body.data.some((a: { action: string }) => a.action === 'ai.draft')).toBe(false); // no success row
+    expect(JSON.stringify(failed)).not.toContain('Status'); // no reply text in the audit
   });
 
   it('maps provider failures to clear errors and audits them without content', async () => {

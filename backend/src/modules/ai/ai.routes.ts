@@ -18,11 +18,11 @@ r.patch(
 r.post(
   '/cases/:id/drafts',
   {
-    summary: 'Draft a case brief or a hearing-preparation checklist from the matter’s own records (not saved)',
+    summary: 'Draft a case brief, hearing checklist, next steps or client update from the matter’s own records (not saved)',
     permission: 'cases:read',
     params: idParams,
     body: draftBody,
-    before: [aiDraftRateLimit],
+    afterAuth: [aiDraftRateLimit],
   },
   c.draft,
 );

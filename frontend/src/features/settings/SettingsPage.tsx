@@ -68,6 +68,7 @@ import {
   useMembers,
   useOrganization,
   usePermissionCatalog,
+  useAssignableRoles,
   useRoles,
   useSessions,
   type Member,
@@ -662,7 +663,8 @@ function MembersTab() {
     null,
   );
   const q = useMembers({ page, limit: 25, search: search || undefined, status: status || undefined });
-  const roles = useRoles(can('roles:read') || can('users:invite') || can('users:manage'));
+  const roles = useRoles(can('roles:read'));
+  const assignableRoles = useAssignableRoles(can('users:invite'));
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['users'] });
     void qc.invalidateQueries({ queryKey: ['roles'] });
@@ -833,7 +835,7 @@ function MembersTab() {
           <Pagination meta={q.data.meta} onPage={setPage} />
         </>
       )}
-      <InviteDialog open={inviting} onOpenChange={setInviting} roles={roles.data ?? []} onDone={refresh} />
+      <InviteDialog open={inviting} onOpenChange={setInviting} roles={assignableRoles.data ?? []} onDone={refresh} />
       <RoleDialog
         member={roleFor}
         onOpenChange={(o) => !o && setRoleFor(null)}
@@ -888,7 +890,6 @@ function InviteDialogInner({
   const [fullName, setFullName] = useState('');
   const [roleId, setRoleId] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const assignable = roles.filter((r) => r.key !== 'OWNER');
   const invite = useMutation({
     mutationFn: () =>
       api.post('/users/invite', { email: email.trim(), fullName: fullName.trim() || undefined, roleId }),
@@ -935,11 +936,11 @@ function InviteDialogInner({
           <Field
             label="Role"
             htmlFor="inv-role"
-            hint={assignable.find((r) => r.id === roleId)?.description ?? undefined}
+            hint={roles.find((r) => r.id === roleId)?.description ?? undefined}
           >
             <Select id="inv-role" value={roleId} onChange={(e) => setRoleId(e.target.value)}>
               <option value="">Choose…</option>
-              {assignable.map((r) => (
+              {roles.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.name}
                 </option>

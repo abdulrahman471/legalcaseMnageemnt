@@ -157,6 +157,28 @@ export const casesService = {
     }),
 
   /**
+   * Could ANOTHER member open this case? Used before handing them work linked to it (tasks,
+   * handover), so assigning never leaks a restricted matter's reference and title.
+   */
+  async memberCanReadCase(scope: TenantScope, userId: string, caseId: string): Promise<boolean> {
+    return (await casesService.memberCaseReader(scope, userId))(caseId);
+  },
+
+  /**
+   * Same rule as memberCanReadCase for many matters: the member's access is loaded once (2 queries)
+   * and the returned check is synchronous. Reflects assignments as they stood when it was built.
+   */
+  async memberCaseReader(scope: TenantScope, userId: string): Promise<(caseId: string) => boolean> {
+    const m = await casesRepository.memberAccessProfile(scope, userId);
+    const keys = new Set(m?.role.permissions.map((p) => p.permission.key) ?? []);
+    if (!m || !keys.has('cases:read')) return () => false;
+    if (keys.has('cases:read_all')) return () => true;
+    if (!m.lawyerProfile?.isActive) return () => false;
+    const ids = new Set(await casesRepository.activeCaseIds(scope, m.lawyerProfile.id));
+    return (caseId) => ids.has(caseId);
+  },
+
+  /**
    * For other modules: confirms the case exists in this organization AND the member may access it.
    * Unknown, foreign-tenant and inaccessible cases are indistinguishable (404).
    */

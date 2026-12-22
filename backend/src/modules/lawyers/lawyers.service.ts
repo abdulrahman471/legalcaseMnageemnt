@@ -1,10 +1,12 @@
+import type { Prisma } from '@prisma/client';
 import { ASSIGNMENT_ROLE_LABELS } from '@lexflow/shared';
 import { withTenant, type TenantScope } from '../../shared/db/prisma';
 import { conflict, notFound, unprocessable } from '../../shared/errors';
 import type { Actor } from '../../shared/http/context';
 import { auditService } from '../audit/audit.service';
 // Circular with cases.service (which imports this module); only used inside functions, so safe.
-import { casesService } from '../cases/cases.service';
+import { caseAccessWhere, casesService } from '../cases/cases.service';
+import { taskAccessWhere } from '../tasks/tasks.service';
 import { notificationsService } from '../notifications/notifications.service';
 import { lawyersRepository } from './lawyers.repository';
 import type { HandoverPreviewDto, HandoverResultDto, LawyerDto, StaffDto } from './lawyers.types';
@@ -14,6 +16,30 @@ type LawyerRow = NonNullable<Awaited<ReturnType<typeof lawyersRepository.findByI
 type StaffRow = NonNullable<Awaited<ReturnType<typeof lawyersRepository.findStaff>>>;
 
 const PREVIEW_LIMIT = 10;
+
+/**
+ * For the preview with a chosen recipient: hearings and tasks that would stay with the outgoing
+ * advocate because the recipient could not open their matter even after receiving the advocate's
+ * matters. Lets the dialog warn before anything moves.
+ */
+async function staysBehind(
+  scope: TenantScope,
+  toLawyerId: string,
+  caseWhere: Prisma.CaseLawyerWhereInput,
+  hearingWhere: Prisma.HearingWhereInput,
+  taskWhere: Prisma.TaskWhereInput,
+): Promise<{ hearings: number; tasks: number }> {
+  const to = await lawyersService.assertActiveLawyer(scope, toLawyerId);
+  const [reader, assignments, hearings, tasks] = await Promise.all([
+    casesService.memberCaseReader(scope, to.userId),
+    lawyersRepository.handoverAssignments(scope, caseWhere),
+    lawyersRepository.handoverHearings(scope, hearingWhere),
+    lawyersRepository.handoverTasks(scope, taskWhere),
+  ]);
+  const handed = new Set(assignments.map((a) => a.caseId));
+  const blocked = (caseId: string) => !handed.has(caseId) && !reader(caseId);
+  return { hearings: hearings.filter((h) => blocked(h.case.id)).length, tasks: tasks.filter((t) => t.case && blocked(t.case.id)).length };
+}
 
 const EMPTY_WORKLOAD = { activeCases: 0, upcomingHearings: 0, openTasks: 0 };
 
@@ -59,6 +85,12 @@ async function requireMember(scope: TenantScope, userId: string) {
 
 export const lawyersService = {
   /** For other modules: an ACTIVE advocate profile in this organization, else 404/422. */
+  /** Same rule as `assertActiveLawyer`, as a yes/no answer (no error swallowing at the call site). */
+  async isActiveLawyer(scope: TenantScope, lawyerId: string): Promise<boolean> {
+    const lawyer = await lawyersRepository.findById(scope, lawyerId);
+    return !!lawyer && lawyer.isActive && lawyer.membership.status !== 'SUSPENDED';
+  },
+
   async assertActiveLawyer(scope: TenantScope, lawyerId: string) {
     const lawyer = await lawyersRepository.findById(scope, lawyerId);
     if (!lawyer) throw notFound('Advocate');
@@ -77,10 +109,13 @@ export const lawyersService = {
     withTenant(actor.auth.organizationId, async (scope) => {
       const lawyer = await lawyersRepository.findById(scope, id);
       if (!lawyer) throw notFound('Advocate');
+      // Workload stays a firm-wide count (it is how work is balanced), but the matters and hearings
+      // listed by name are only those the caller can open.
+      const callerCases = caseAccessWhere(actor.auth);
       const [workload, assignments, hearings] = await Promise.all([
         lawyersRepository.workload(scope, [id]),
-        lawyersRepository.activeAssignments(scope, id),
-        lawyersRepository.upcomingHearings(scope, id),
+        lawyersRepository.activeAssignments(scope, id, callerCases),
+        lawyersRepository.upcomingHearings(scope, id, callerCases),
       ]);
       return {
         ...toDto(lawyer, workload.get(id)),
@@ -138,14 +173,15 @@ export const lawyersService = {
   // ---- BL-R1-07 advocate handover
 
   /** What a handover would move: counts plus the first few items of each kind. */
-  handoverPreview: (actor: Actor, id: string) =>
+  handoverPreview: (actor: Actor, id: string, toLawyerId?: string) =>
     withTenant(actor.auth.organizationId, async (scope): Promise<HandoverPreviewDto> => {
       const lawyer = await lawyersRepository.findById(scope, id);
       if (!lawyer) throw notFound('Advocate');
       const now = new Date();
-      const caseWhere = lawyersRepository.handoverCaseWhere(scope, id);
-      const hearingWhere = lawyersRepository.handoverHearingWhere(scope, id, now);
-      const taskWhere = lawyersRepository.handoverTaskWhere(scope, lawyer.userId);
+      const callerCases = caseAccessWhere(actor.auth);
+      const caseWhere = lawyersRepository.handoverCaseWhere(scope, id, callerCases);
+      const hearingWhere = lawyersRepository.handoverHearingWhere(scope, id, now, callerCases);
+      const taskWhere = lawyersRepository.handoverTaskWhere(scope, lawyer.userId, callerCases, taskAccessWhere(actor.auth));
       const [caseCount, hearingCount, taskCount, cases, hearings, tasks] = await Promise.all([
         lawyersRepository.countAssignments(scope, caseWhere),
         lawyersRepository.countHearings(scope, hearingWhere),
@@ -160,6 +196,7 @@ export const lawyersService = {
         cases: cases.map((a) => ({ assignmentId: a.id, assignmentRole: a.assignmentRole, case: a.case })),
         hearings: hearings.map((h) => ({ id: h.id, startAt: h.startAt, hearingType: h.hearingType, case: h.case })),
         tasks,
+        staysBehind: toLawyerId ? await staysBehind(scope, toLawyerId, caseWhere, hearingWhere, taskWhere) : null,
       };
     }),
 
@@ -179,10 +216,20 @@ export const lawyersService = {
       const note = body.note ?? null;
       const now = new Date();
       const moved = { cases: 0, hearings: 0, tasks: 0 };
+      // Hearings and tasks on matters the new advocate cannot open stay where they are (moving them
+      // would expose the matter's reference and title). Hand the matters over too, or assign first.
+      const skipped = { hearings: 0, tasks: 0 };
+      // HAND-03: the recipient's access is loaded once, after the matters have moved.
+      let reader: ((caseId: string) => boolean) | null = null;
+      const recipientCanRead = async (caseId: string) => {
+        reader ??= await casesService.memberCaseReader(scope, to.userId);
+        return reader(caseId);
+      };
+      const callerCases = caseAccessWhere(actor.auth);
       const hearingClashes: HandoverResultDto['hearingClashes'] = [];
 
       if (body.cases) {
-        const assignments = await lawyersRepository.handoverAssignments(scope, lawyersRepository.handoverCaseWhere(scope, id));
+        const assignments = await lawyersRepository.handoverAssignments(scope, lawyersRepository.handoverCaseWhere(scope, id, callerCases));
         const existing = new Map(
           (await lawyersRepository.activeAssignmentsOn(scope, to.id, assignments.map((a) => a.caseId))).map((a) => [a.caseId, a]),
         );
@@ -231,8 +278,12 @@ export const lawyersService = {
       }
 
       if (body.hearings) {
-        const hearings = await lawyersRepository.handoverHearings(scope, lawyersRepository.handoverHearingWhere(scope, id, now));
+        const hearings = await lawyersRepository.handoverHearings(scope, lawyersRepository.handoverHearingWhere(scope, id, now, callerCases));
         for (const h of hearings) {
+          if (!(await recipientCanRead(h.case.id))) {
+            skipped.hearings++;
+            continue;
+          }
           const clash = await lawyersRepository.overlappingHearing(scope, to.id, h.startAt, h.endAt, [h.id]);
           if (clash) hearingClashes.push({ hearingId: h.id, caseRef: h.case.caseRef, startAt: h.startAt });
           await lawyersRepository.setHearingLawyer(scope, h.id, to.id);
@@ -256,8 +307,12 @@ export const lawyersService = {
       }
 
       if (body.tasks) {
-        const tasks = await lawyersRepository.handoverTasks(scope, lawyersRepository.handoverTaskWhere(scope, from.userId));
+        const tasks = await lawyersRepository.handoverTasks(scope, lawyersRepository.handoverTaskWhere(scope, from.userId, callerCases, taskAccessWhere(actor.auth)));
         for (const t of tasks) {
+          if (t.case && !(await recipientCanRead(t.case.id))) {
+            skipped.tasks++;
+            continue;
+          }
           await lawyersRepository.setTaskAssignee(scope, t.id, to.userId);
           await auditService.record(scope, actor, {
             action: 'task.handover',
@@ -275,7 +330,7 @@ export const lawyersService = {
         action: 'lawyer.handover',
         resourceType: 'LawyerProfile',
         resourceId: from.id,
-        after: { toLawyerId: to.id, moved },
+        after: { toLawyerId: to.id, moved, skipped },
         metadata: { note, requested: { cases: body.cases, hearings: body.hearings, tasks: body.tasks } },
       });
 
@@ -295,6 +350,6 @@ export const lawyersService = {
         });
       }
 
-      return { from: { id: from.id, fullName: fromName }, to: { id: to.id, fullName: toName }, moved, hearingClashes };
+      return { from: { id: from.id, fullName: fromName }, to: { id: to.id, fullName: toName }, moved, skipped, hearingClashes };
     }),
 };

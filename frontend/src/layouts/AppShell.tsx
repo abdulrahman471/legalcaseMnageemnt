@@ -34,6 +34,7 @@ import {
   SheetContent,
 } from '@/components/ui/overlays';
 import { Avatar, Badge } from '@/components/ui/surfaces';
+import { VerifyEmailBanner, VerifyEmailGate, verificationOverdue } from '@/features/auth/VerifyEmail';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
 import { GlobalSearch } from '@/features/search/GlobalSearch';
 import { errorMessage } from '@/lib/api';
@@ -229,8 +230,10 @@ function UserMenu() {
 export function AppShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { theme, toggle } = useTheme();
-  const { user } = useAuth();
+  const { user, reloadUser } = useAuth();
   const location = useLocation();
+  // Captured once per mount; the API enforces the deadline on every request regardless.
+  const [openedAt] = useState(() => Date.now());
 
   return (
     <div className="min-h-dvh">
@@ -275,19 +278,18 @@ export function AppShell() {
           </Button>
           <UserMenu />
         </header>
-        {user && !user.emailVerified ? (
-          <div className="border-b bg-accent px-4 py-2 text-center text-xs text-accent-foreground sm:px-6 print:hidden">
-            Please verify your email address — we sent a link to <strong>{user.email}</strong>. You can resend
-            it from Profile & security.
-          </div>
-        ) : null}
+        {user && !user.emailVerified ? <VerifyEmailBanner user={user} /> : null}
         <main
           id="main"
           className="mx-auto w-full max-w-7xl px-3 py-5 sm:px-6 sm:py-6 print:max-w-none print:p-0"
         >
-          <Suspense key={location.pathname} fallback={<LoadingRows rows={8} />}>
-            <Outlet />
-          </Suspense>
+          {user && verificationOverdue(user, openedAt) ? (
+            <VerifyEmailGate user={user} onRecheck={reloadUser} />
+          ) : (
+            <Suspense key={location.pathname} fallback={<LoadingRows rows={8} />}>
+              <Outlet />
+            </Suspense>
+          )}
         </main>
       </div>
     </div>

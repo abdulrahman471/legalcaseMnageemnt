@@ -40,7 +40,7 @@ export function MatterAssistant({ caseId, writable }: { caseId: string; writable
             <p className="font-medium">The matter assistant is off</p>
             <p className="text-sm text-muted-foreground">{s.reason}</p>
             <p className="text-sm text-muted-foreground">
-              When it is on, it drafts a case brief or a hearing checklist from this matter’s records, for an advocate to check. Nothing is saved
+              When it is on, it drafts a case brief, a hearing checklist, next steps or a client update from this matter’s records, for an advocate to check. Nothing is saved
               unless a person saves it.
             </p>
           </div>
@@ -74,10 +74,12 @@ function AssistantWorkspace({
   const hearings = useHearings({ caseId, page: 1, limit: 50, sortBy: 'startAt', sortOrder: 'asc' }, canHearings);
   const choices = useMemo(() => (hearings.data?.data ?? []).filter((h) => h.status !== 'CANCELLED'), [hearings.data]);
   // Default to the next upcoming hearing, else the most recent one.
-  const defaultHearing = useMemo(() => {
-    const now = Date.now();
-    return choices.find((h) => new Date(h.startAt).getTime() >= now - 12 * 3600_000) ?? choices.at(-1);
-  }, [choices]);
+  // Captured once when the panel opens, so the default does not shift between renders.
+  const [openedAt] = useState(() => Date.now());
+  const defaultHearing = useMemo(
+    () => choices.find((h) => new Date(h.startAt).getTime() >= openedAt - 12 * 3600_000) ?? choices.at(-1),
+    [choices, openedAt],
+  );
   const [hearingId, setHearingId] = useState<string>('');
   const selectedHearing = hearingId || defaultHearing?.id || '';
 
@@ -199,6 +201,7 @@ const sourceHref = (caseId: string, s: DraftSource): string => {
     case 'hearing':
       return `/hearings/${s.id}`;
     case 'document':
+    case 'excerpt':
       return `/documents/${s.id}`;
     case 'party':
       return `/cases/${caseId}?tab=parties`;
@@ -371,7 +374,7 @@ function DraftView({ draft, caseId, writable, onDiscard }: { draft: AiDraft; cas
           caseId={caseId}
           caseLabel={draft.caseRef}
           initialTitle={taskFrom ? taskTitle(taskFrom) : undefined}
-          initialDescription={taskFrom ? `${taskFrom}\n\nSuggested by the matter assistant (${draft.model}) on ${formatDateTime(draft.generatedAt)}. Checked before saving.` : undefined}
+          initialDescription={taskFrom ? `${taskFrom}\n\nSuggested by the matter assistant (${draft.model}) on ${formatDateTime(draft.generatedAt)}. AI suggestion: review before relying on it.` : undefined}
           onSaved={() => setTaskFrom(null)}
         />
       ) : null}

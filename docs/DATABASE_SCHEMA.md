@@ -23,7 +23,7 @@
 ### A. Authentication & Users
 | Entity | Purpose | PK / Key Fields & PG Types | Relationships & Tenant Scope | Constraints, Indexes & Release |
 | --- | --- | --- | --- | --- |
-| `User` | Global user identity | `id UUID`, `email String`, `passwordHash String`, `fullName String`, `phone String?`, `emailVerifiedAt DateTime?`, `isSuspended Boolean`, `lastLoginAt DateTime?`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | 1:N `OrganizationMembership`, `UserSession`, `EmailVerificationToken`, `PasswordResetToken`, 1:1 `UserTwoFactorAuth` | `Unique(email)`; Global identity; **R1** |
+| `User` | Global user identity | `id UUID`, `email String`, `passwordHash String`, `fullName String`, `phone String?`, `emailVerifiedAt DateTime?`, `isSuspended Boolean`, `lastLoginAt DateTime?`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | 1:N `OrganizationMembership`, `UserSession`, `EmailVerificationToken`, `PasswordResetToken`, 1:1 `UserTwoFactorAuth` | `Unique(email)`; Global identity; `passwordHash` defaults to `''` (pending invitation). **Privileges (migrations 20261222180000/180100):** the tenant runtime role `lexflow_app` may SELECT only profile columns (never `passwordHash`, `failedLoginCount`, `lockedUntil`), may INSERT only invitation columns, and cannot UPDATE/DELETE; a trigger refuses tenant-inserted rows carrying a password hash or account flags. `UserSession`, `EmailVerificationToken`, `PasswordResetToken` are not accessible to `lexflow_app` at all (identity flows use `lexflow_system`). **R1** |
 | `UserSession` | Active refresh sessions & revocation | `id UUID`, `userId UUID`, `organizationId UUID?`, `refreshTokenHash String`, `tokenFamilyId UUID`, `ipAddress String?`, `userAgent String?`, `expiresAt DateTime`, `revokedAt DateTime?`, `createdAt` | FK `userId -> User` | `Unique(refreshTokenHash)`; `Index(userId, revokedAt)`; `Index(tokenFamilyId)`; **R1** |
 | `EmailVerificationToken` | Single-use email verification | `id UUID`, `userId UUID`, `tokenHash String`, `expiresAt DateTime`, `usedAt DateTime?`, `createdAt` | FK `userId -> User` | `Unique(tokenHash)`; `Index(userId)`; **R1** |
 | `PasswordResetToken` | Single-use password reset | `id UUID`, `userId UUID`, `tokenHash String`, `expiresAt DateTime`, `usedAt DateTime?`, `createdAt` | FK `userId -> User` | `Unique(tokenHash)`; `Index(userId)`; **R1** |
@@ -36,7 +36,7 @@
 | `Branch` | Multi-office / firm branch | `id UUID`, `organizationId UUID`, `name String`, `code String`, `city String`, `state String`, `address String?`, `isPrimary Boolean`, `createdAt`, `updatedAt`, `deletedAt DateTime?` | FK `organizationId -> Organization` | `Unique(organizationId, code)`; **R3** |
 | `Role` | Org-scoped RBAC role | `id UUID`, `organizationId UUID`, `key String`, `name String`, `description String?`, `isSystem Boolean`, `createdAt`, `updatedAt` | FK `organizationId -> Organization`; 1:N `RolePermission`, `OrganizationMembership` | `Unique(organizationId, key)`; **R1** |
 | `Permission` | Global granular permission catalog | `id UUID`, `key String`, `module String`, `description String` | 1:N `RolePermission` | `Unique(key)`; Global catalog; **R1** |
-| `RolePermission` | Role-to-Permission mapping | `roleId UUID`, `permissionId UUID`, `createdAt` | Composite PK `(roleId, permissionId)` | Cascading delete on role; **R1** |
+| `RolePermission` | Role-to-Permission mapping | `roleId UUID`, `permissionId UUID`, `createdAt` | Composite PK `(roleId, permissionId)` | Cascading delete on role; **R1** Forced RLS via the tenant-isolated role (migration 20261222180000). |
 | `OrganizationMembership` | User membership & role in org | `id UUID`, `organizationId UUID`, `userId UUID`, `roleId UUID`, `branchId UUID?`, `status MembershipStatus`, `inviteTokenHash String?`, `inviteExpiresAt DateTime?`, `joinedAt DateTime?`, `createdAt`, `updatedAt` | FK `organizationId`, `userId`, `roleId`, `branchId?` | `Unique(organizationId, userId)`; `Index(organizationId, status)`; **R1** |
 
 ### C. Legal Practice
@@ -111,6 +111,19 @@
 | `AIProcessingJob` | Async OCR/RAG/summary tracking | `id UUID`, `organizationId UUID`, `documentId UUID?`, `requestedById UUID`, `jobType String`, `status String`, `outputJson Json?`, `humanReviewed Boolean @default(false)`, `createdAt`, `completedAt DateTime?` | FK `organizationId` | `Index(organizationId, status)`; **R3** |
 
 ---
+
+### J. Document Intelligence (built 2026-12-22; migrations `20261223090000`, `090100`, `090200`, `090300`)
+
+| Table | Purpose | Key rules |
+|---|---|---|
+| `document_extractions` | One text-extraction job per document version (index `(organizationId, startedAt)` for fair claiming): status (`QUEUED`, `PROCESSING`, `COMPLETED`, `FAILED`, `UNSUPPORTED`), method, page/character counts, fixed `errorCode`, attempts, lock, `claimToken`, `isPending` | Unique `(organizationId, versionId)`. Composite FK `(organizationId, documentId, versionId, versionNumber)` → `document_versions`, so the job's document, version id and number must be one real version. `isPending` is set by trigger `document_extractions_pending` from `status` (boolean, so the `(isPending, queuedAt)` index works under RLS). Runtime roles cannot DELETE. |
+| `document_chunks` | Extracted text, ≤1400 characters per row, with `pageNumber` (page, or section when `pageIsSection`), `chunkIndex`, `versionNumber` | Composite FK `(organizationId, documentId, extractionId, versionNumber)` → `document_extractions` `ON DELETE CASCADE`, so a chunk cannot sit under another document's access rules. Index `(organizationId, documentId, versionNumber)`. Deleted (and any running job closed) when the document is soft-deleted. Runtime roles cannot UPDATE. **Plaintext** (see note). |
+| `ai_outputs` | Stored AI answers on a matter: kind, question, title, `contentJson` (checked answer + sources with document, page, version), provider, model, creator; review status (`DRAFT`, `APPROVED`, `REJECTED`), reviewer, time, note | FK `(organizationId, caseId)` → `cases`. Trigger `ai_outputs_write_once` (INSERT and UPDATE): a row is created only as an unreviewed DRAFT; content and authorship never change; a decision is written once (only the reviewer FK may be cleared by `ON DELETE SET NULL`). CHECKs: a reviewed row has `reviewedAt`; a DRAFT has no review fields. Because of the trigger, the `ON UPDATE CASCADE` of its case/organization FKs behaves as RESTRICT (ids are never changed). Runtime roles cannot DELETE; `lexflow_system` can only read. |
+| `organizations.aiDocumentTextEnabled` | Firm owner's opt-in to send document passages to the AI provider | Default `false`; cleared whenever the assistant is switched off |
+
+All three tables have `ENABLE` + `FORCE ROW LEVEL SECURITY` with the standard `tenant_isolation` policy, explicit grants to `lexflow_app` / `lexflow_system` (no TRUNCATE), and CHECK constraints on counts, page and version numbers. Enums: `ExtractionStatus`, `ExtractionMethod`, `AiOutputStatus`.
+
+Note on plaintext: `document_chunks.text` and `ai_outputs` hold document content in clear text in the database and its backups, like the stored files themselves. PAN and other identifiers are removed only from what is sent to an AI provider, not from stored text. Encrypting chunks would rule out in-database search. This is recorded as an owner decision in `docs/audit/LEXFLOW_REMAINING_GAPS.md`.
 
 ## 3. Conceptual Entity-Relationship Diagram
 

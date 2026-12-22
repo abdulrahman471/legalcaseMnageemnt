@@ -23,6 +23,8 @@ export interface RouteSpec<B, Q, P> {
   upload?: boolean;
   /** Extra middleware run before validation (rate limiters, CSRF). */
   before?: RequestHandler[];
+  /** Middleware run after authentication and permission checks (per-member rate limits). */
+  afterAuth?: RequestHandler[];
   successStatus?: number;
 }
 
@@ -73,6 +75,7 @@ export function createModuleRouter(basePath: string, tag: string) {
     if (auth === 'user') chain.push(requireUser);
     if (auth === 'member') chain.push(requireMember);
     if (permissions.length) chain.push(requirePermission(...permissions));
+    if (spec.afterAuth) chain.push(...spec.afterAuth);
     if (spec.upload) chain.push(upload);
 
     chain.push(async (req, res) => {

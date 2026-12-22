@@ -45,7 +45,11 @@ No secret is built into any image. Configuration comes from the environment at r
 5. Optional profiles:
    - `malware-scan` starts ClamAV; then set `MALWARE_SCAN=clamav` and `CLAMAV_HOST=clamav`.
    - `bundled-db` starts PostgreSQL 17 and requires `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, `MIGRATOR_DB_PASSWORD` and `SYSTEM_DB_PASSWORD`.
-6. Roll back by starting the previous `sha-` tags. Migrations are forward-only, so restore the pre-release backup if a migration has to be undone (`docs/operations/BACKUP_AND_RESTORE_RUNBOOK.md`).
+6. Before every release that contains a migration, take a backup (`docs/operations/BACKUP_AND_RESTORE_RUNBOOK.md`) and record the `_prisma_migrations` state. The `migrate` job does not do this for you.
+7. Roll back with care. Migrations are forward-only, and an older API image is **not** always compatible with a newer schema:
+   - after `20261222180000_restrict_app_identity_access`, images built before it fail on invitations (the runtime role can no longer write password hashes), and images built before `20261222090100_client_pan_encryption` cannot read encrypted PAN;
+   - so roll the application back only to a `sha-` tag built *after* the newest applied migration, or restore the pre-release backup and then start the matching older tags.
+   - If `migrate` fails with `P3009`, the database is unchanged for that migration (PostgreSQL runs each migration file as one implicit transaction; none of the current files has its own BEGIN/COMMIT or CONCURRENTLY, and a future one that does must say so): fix the cause and run `prisma migrate resolve --rolled-back <name>` before retrying.
 
 ## 4. Verified locally (2026-12-22, Docker 29.10.2)
 

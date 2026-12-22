@@ -11,6 +11,24 @@ export const authRepository = {
   findUserById: (db: Db, id: string) => db.user.findFirst({ where: { id, deletedAt: null } }),
   createUser: (db: Db, data: Prisma.UserCreateInput) => db.user.create({ data }),
   updateUser: (db: Db, id: string, data: Prisma.UserUpdateInput) => db.user.update({ where: { id }, data }),
+  /**
+   * TEAM-08: sets a password on an account that still has none. The condition is checked by the
+   * UPDATE itself, so an invitation accepted at the same moment wins and this returns count 0.
+   */
+  claimPendingUser: (db: Db, id: string, data: Prisma.UserUpdateManyMutationInput) =>
+    db.user.updateMany({ where: { id, passwordHash: '', deletedAt: null }, data }),
+  /** An invitation the person can still accept: the emailed link is the way in, not registration. */
+  hasOpenInvitation: async (db: Db, userId: string) =>
+    (await db.organizationMembership.count({
+      where: {
+        userId,
+        status: 'INVITED',
+        inviteExpiresAt: { gt: new Date() },
+        organization: { isActive: true, deletedAt: null },
+      },
+    })) > 0,
+  markEmailVerifiedIfUnset: (db: Db, id: string) =>
+    db.user.updateMany({ where: { id, emailVerifiedAt: null }, data: { emailVerifiedAt: new Date() } }),
 
   activeMemberships: (db: Db, userId: string) =>
     db.organizationMembership.findMany({

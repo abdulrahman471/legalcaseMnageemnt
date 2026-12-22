@@ -2,6 +2,7 @@ import nodemailer from 'nodemailer';
 import type SMTPTransport from 'nodemailer/lib/smtp-transport';
 import { config, type AppConfig } from '../../config/env';
 import { logger } from '../../config/logger';
+import { assertNoOpenTransaction, runAfterCommit } from '../db/prisma';
 
 export interface EmailMessage {
   to: string;
@@ -48,6 +49,9 @@ type MailSettings = Pick<
  * Transport options for the SMTP-based providers. `resend` is SMTP with fixed host/port/user and the
  * API key as password, over implicit TLS. Pure function: unit-tested without sending mail.
  */
+/** A slow or silent mail server must not hold a request (or an after-commit task) open for minutes. */
+const SMTP_TIMEOUTS = { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000 } as const;
+
 export function smtpTransportOptions(c: MailSettings): SMTPTransport.Options {
   if (c.EMAIL_PROVIDER === 'resend') {
     if (!c.RESEND_API_KEY) throw new Error('EMAIL_PROVIDER=resend requires RESEND_API_KEY');
@@ -57,8 +61,7 @@ export function smtpTransportOptions(c: MailSettings): SMTPTransport.Options {
       secure: true,
       requireTLS: true,
       auth: { user: RESEND_SMTP.user, pass: c.RESEND_API_KEY },
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
+      ...SMTP_TIMEOUTS,
     };
   }
   if (!c.EMAIL_HOST) throw new Error('EMAIL_PROVIDER=smtp requires EMAIL_HOST');
@@ -71,6 +74,7 @@ export function smtpTransportOptions(c: MailSettings): SMTPTransport.Options {
     // Never fall back to plaintext in production (local Mailpit has no TLS, so only enforced there).
     requireTLS: c.NODE_ENV === 'production',
     auth: c.EMAIL_USER ? { user: c.EMAIL_USER, pass: c.EMAIL_PASSWORD } : undefined,
+    ...SMTP_TIMEOUTS,
   };
 }
 
@@ -102,13 +106,24 @@ function createAdapter(): EmailAdapter {
 
 export const email: EmailAdapter = createAdapter();
 
+/** `priya.sharma@firm.test` -> `p***@firm.test`: enough to spot a domain problem, not to identify the person. */
+export const maskEmailAddress = (address: string): string => {
+  const at = address.lastIndexOf('@');
+  return at > 0 ? `${address[0]}***${address.slice(at)}` : '***';
+};
+
 /** Email delivery must never break the API flow that triggered it (e.g. registration). */
 export async function sendEmailSafely(message: EmailMessage): Promise<void> {
-  try {
-    await email.send(message);
-  } catch (err) {
-    logger.error({ err, to: message.to, subject: message.subject }, 'Email delivery failed');
-  }
+  // Never talk to a mail server while a database transaction is open: wait for the commit, and
+  // send nothing if the transaction rolls back.
+  await runAfterCommit(async () => {
+    assertNoOpenTransaction('email.send');
+    try {
+      await email.send(message);
+    } catch (err) {
+      logger.error({ err, to: maskEmailAddress(message.to), subject: message.subject }, 'Email delivery failed');
+    }
+  });
 }
 
 export const appLink = (pathAndQuery: string): string => `${config.allowedOrigins[0]}${pathAndQuery}`;

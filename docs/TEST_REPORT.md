@@ -9,6 +9,19 @@ Everything below was **executed** on the date shown and its output checked. Noth
 
 ---
 
+## 0. Latest run (2026-12-22, after the security-hardening pass; working tree on top of `915b600`)
+
+| Check | Command | Result |
+|---|---|---|
+| Backend integration tests | `pnpm --filter @lexflow/backend test` | ✅ 22 files (21 passed, 1 skipped); **200 passed, 6 skipped** (206), exit 0. The 6 skipped are the live S3 tests (`skipIf` no endpoint) |
+| Lint | `pnpm lint` | ✅ exit 0, 0 errors, 6 known warnings |
+| Typecheck | backend and frontend `tsc` | ✅ exit 0 |
+| Frontend build | `pnpm --filter @lexflow/frontend build` | ✅ exit 0 |
+| E2E | `PW_CHANNEL=msedge pnpm test:e2e` against `lexflow_preview` (all 7 migrations) | ✅ **14 / 14** passed, 1.8 min |
+| OpenAPI | `pnpm --filter @lexflow/backend openapi` | ✅ 130 operations |
+
+New suites in this pass: `privilege-escalation.test.ts`, `matter-access.test.ts`; additions to `database-security`, `handover`, `pii-encryption`, `ai-assistant`. Details: `docs/audit/LEXFLOW_TEST_EVIDENCE.md`. Sections 1–2 below are the earlier baseline and are kept for history.
+
 ## 1. Execution summary (2026-12-22)
 
 | Check | Command | Result |

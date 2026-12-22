@@ -3,7 +3,7 @@ import { api } from '@/lib/api';
 
 /** Mirrors backend `modules/ai/ai.types.ts`. Drafts are returned by the server and never stored. */
 export type DraftKind = 'case_brief' | 'hearing_prep' | 'client_update' | 'next_steps';
-export type DraftSourceType = 'case' | 'party' | 'hearing' | 'task' | 'note' | 'document' | 'event';
+export type DraftSourceType = 'case' | 'party' | 'hearing' | 'task' | 'note' | 'document' | 'event' | 'excerpt';
 
 export interface DraftSource {
   key: string;
@@ -11,6 +11,10 @@ export interface DraftSource {
   id: string;
   label: string;
   date: string | null;
+  /** Excerpts (matter intelligence answers): the page or section the text came from. */
+  page?: number;
+  pageIsSection?: boolean;
+  versionNumber?: number;
 }
 
 export interface DraftPoint {
@@ -42,6 +46,8 @@ export interface AiStatus {
   serverConfigured: boolean;
   firmEnabled: boolean;
   includePartyNames: boolean;
+  /** Excerpts of extracted document text may be sent (matter intelligence questions). */
+  documentTextEnabled: boolean;
   canUse: boolean;
   canManage: boolean;
   provider: string;
@@ -53,6 +59,7 @@ export interface AiStatus {
 export interface AiSettings {
   enabled: boolean;
   includePartyNames: boolean;
+  documentTextEnabled: boolean;
   updatedAt: string | null;
 }
 
@@ -70,7 +77,7 @@ export function useAiStatus(enabled = true) {
 export function useUpdateAiSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { enabled: boolean; includePartyNames?: boolean }) => api.patch<AiSettings>('/ai/settings', body),
+    mutationFn: (body: { enabled: boolean; includePartyNames?: boolean; documentTextEnabled?: boolean }) => api.patch<AiSettings>('/ai/settings', body),
     onSuccess: () => void qc.invalidateQueries({ queryKey: aiKeys.status }),
   });
 }

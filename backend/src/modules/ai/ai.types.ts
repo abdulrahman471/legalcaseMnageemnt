@@ -3,7 +3,7 @@
 export type DraftKind = 'case_brief' | 'hearing_prep' | 'client_update' | 'next_steps';
 export const DRAFT_KINDS = ['case_brief', 'hearing_prep', 'client_update', 'next_steps'] as const satisfies readonly DraftKind[];
 
-export type DraftSourceType = 'case' | 'party' | 'hearing' | 'task' | 'note' | 'document' | 'event';
+export type DraftSourceType = 'case' | 'party' | 'hearing' | 'task' | 'note' | 'document' | 'event' | 'excerpt';
 
 /** One LEXFLOW record the draft may cite. `key` is the short handle the model saw (e.g. "H3"). */
 export interface DraftSource {
@@ -13,6 +13,11 @@ export interface DraftSource {
   label: string;
   /** ISO date of the record (hearing date, task due date, note date…), when it has one. */
   date: string | null;
+  /** Excerpts only: the page (or section, see pageIsSection) of the document the text came from. */
+  page?: number;
+  pageIsSection?: boolean;
+  /** Excerpts only: the document version the text was read from. */
+  versionNumber?: number;
 }
 
 export interface DraftPoint {
@@ -61,6 +66,7 @@ export interface AiStatusDto {
   /** The firm owner has switched the assistant on. */
   firmEnabled: boolean;
   includePartyNames: boolean;
+  documentTextEnabled: boolean;
   /** This user can request drafts now. */
   canUse: boolean;
   /** This user can change the firm's AI settings. */
@@ -75,5 +81,7 @@ export interface AiStatusDto {
 export interface AiSettingsDto {
   enabled: boolean;
   includePartyNames: boolean;
+  /** Excerpts of extracted document text may be sent (matter intelligence questions). */
+  documentTextEnabled: boolean;
   updatedAt: string | null;
 }

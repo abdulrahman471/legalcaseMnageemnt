@@ -40,12 +40,16 @@ export interface HandoverPreviewDto {
   cases: { assignmentId: string; assignmentRole: AssignmentRole; case: { id: string; caseRef: string; title: string } }[];
   hearings: { id: string; startAt: Date; hearingType: HearingType; case: { id: string; caseRef: string; title: string } }[];
   tasks: { id: string; title: string; status: TaskStatus; dueDate: Date | null; case: { id: string; caseRef: string } | null }[];
+  /** With ?toLawyerId: work that would stay behind because that advocate cannot open its matter. */
+  staysBehind: { hearings: number; tasks: number } | null;
 }
 
 export interface HandoverResultDto {
   from: { id: string; fullName: string };
   to: { id: string; fullName: string };
   moved: { cases: number; hearings: number; tasks: number };
+  /** Left with the outgoing advocate because the recipient cannot open their matter. */
+  skipped: { hearings: number; tasks: number };
   /** Moved hearings that overlap a hearing the new advocate already had (moved anyway; review the diary). */
   hearingClashes: { hearingId: string; caseRef: string; startAt: Date }[];
 }
