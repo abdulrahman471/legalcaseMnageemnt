@@ -42,3 +42,86 @@ export interface InsightsDto {
   caseId: string | null;
   items: InsightDto[];
 }
+
+// ----------------------------------------------------------------------------- Case journey
+
+export type JourneyStageStatus = 'done' | 'current' | 'upcoming';
+
+export type JourneyActionCode =
+  | 'NO_ADVOCATE'
+  | 'HEARING_OUTCOME_MISSING'
+  | 'NO_HEARING_SCHEDULED'
+  | 'OBLIGATIONS_OVERDUE'
+  | 'OBLIGATIONS_OPEN'
+  | 'NO_PLEADING'
+  | 'MATTER_ON_HOLD'
+  | 'DISPOSAL_OUTCOME_MISSING'
+  | 'CLOSURE_FUTURE_HEARINGS'
+  | 'CLOSURE_OPEN_TASKS'
+  | 'READY_TO_ARCHIVE';
+
+export interface JourneyActionDto {
+  code: JourneyActionCode;
+  severity: InsightSeverity;
+  title: string;
+  detail: string;
+  /** Web-app path that opens the place to act. */
+  href: string;
+}
+
+export interface CaseJourneyDto {
+  caseId: string;
+  status: 'OPEN' | 'ON_HOLD' | 'CLOSED';
+  archived: boolean;
+  lifecycle: { key: string; name: string };
+  stages: { key: string; label: string; status: JourneyStageStatus }[];
+  currentIndex: number;
+  nextActions: JourneyActionDto[];
+  generatedAt: string;
+  disclaimer: string;
+}
+
+// ----------------------------------------------------------------------------- Workload
+
+export type WorkloadBand = 'LIGHT' | 'BALANCED' | 'HEAVY' | 'OVERLOADED';
+
+export interface WorkloadMetrics {
+  /** Open or on-hold, unarchived matters where the advocate is actively assigned. */
+  activeMatters: number;
+  leadMatters: number;
+  assistingMatters: number;
+  hearings: number;
+  /** IST days in the window with at least `busyDayHearings` hearings. */
+  busyDays: number;
+  /** null when the caller may not read tasks. */
+  openTasks: number | null;
+  overdueTasks: number | null;
+  openObligations: number;
+}
+
+export interface AdvocateWorkloadDto extends WorkloadMetrics {
+  lawyerId: string;
+  userId: string;
+  fullName: string;
+  designation: string | null;
+  maxActiveCases: number | null;
+  band: WorkloadBand;
+  /** Why the band was given, rule by rule. */
+  reasons: string[];
+}
+
+export interface WorkloadDto {
+  days: number;
+  from: string;
+  to: string;
+  generatedAt: string;
+  /** Members limited to their assigned matters see only those matters' load. */
+  scope: 'FIRM' | 'ASSIGNED_MATTERS';
+  advocates: AdvocateWorkloadDto[];
+  totals: Omit<WorkloadMetrics, 'leadMatters' | 'assistingMatters' | 'activeMatters'> & {
+    activeMatters: number;
+    unassignedHearings: number;
+    bands: Record<WorkloadBand, number>;
+  };
+  rules: Record<string, number>;
+}

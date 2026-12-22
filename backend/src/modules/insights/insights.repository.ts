@@ -132,6 +132,86 @@ export const insightsRepository = {
       scope.db.case.count({ where }),
     );
   },
+
+  // ---- case journey (one matter, access already checked)
+  journeyCase: (scope: TenantScope, caseId: string) =>
+    scope.db.case.findFirst({
+      where: { id: caseId, organizationId: scope.organizationId },
+      select: { id: true, status: true, stage: true, lifecycleConfigKey: true, outcome: true, archivedAt: true },
+    }),
+
+  journeyFacts: async (scope: TenantScope, caseId: string, now: Date, today: Date, documentWhere: Prisma.DocumentWhereInput | null) => {
+    const org = scope.organizationId;
+    const [advocates, nextHearing, unrecorded, unrecordedCount, futureCount, openObligations, overdueObligations, pleadings, openTasks] = await Promise.all([
+      scope.db.caseLawyer.count({ where: { organizationId: org, caseId, unassignedAt: null } }),
+      scope.db.hearing.findFirst({
+        where: { organizationId: org, caseId, deletedAt: null, status: 'SCHEDULED', startAt: { gte: now } },
+        orderBy: { startAt: 'asc' },
+        select: { id: true, startAt: true },
+      }),
+      scope.db.hearing.findFirst({
+        where: { organizationId: org, caseId, deletedAt: null, status: 'SCHEDULED', startAt: { lt: now } },
+        orderBy: { startAt: 'asc' },
+        select: { id: true, startAt: true },
+      }),
+      scope.db.hearing.count({ where: { organizationId: org, caseId, deletedAt: null, status: 'SCHEDULED', startAt: { lt: now } } }),
+      scope.db.hearing.count({ where: { organizationId: org, caseId, deletedAt: null, status: 'SCHEDULED', startAt: { gte: now } } }),
+      scope.db.obligation.count({ where: { organizationId: org, caseId, status: { in: ['OPEN', 'IN_PROGRESS'] } } }),
+      scope.db.obligation.count({ where: { organizationId: org, caseId, status: { in: ['OPEN', 'IN_PROGRESS'] }, dueDate: { lt: today } } }),
+      documentWhere
+        ? scope.db.document.count({ where: { AND: [documentWhere, { organizationId: org, caseId, deletedAt: null, category: { in: ['PLEADING', 'PETITION'] } }] } })
+        : Promise.resolve(null),
+      scope.db.task.count({ where: { organizationId: org, caseId, deletedAt: null, status: { not: 'DONE' } } }),
+    ]);
+    return { advocates, nextHearing, unrecorded, unrecordedCount, futureCount, openObligations, overdueObligations, pleadings, openTasks };
+  },
+
+  // ---- workload (counts only over matters and tasks the caller may see)
+  advocates: (scope: TenantScope) =>
+    scope.db.lawyerProfile.findMany({
+      where: { organizationId: scope.organizationId, isActive: true, membership: { status: 'ACTIVE' } },
+      select: { id: true, userId: true, designation: true, maxActiveCases: true, membership: { select: { user: { select: { fullName: true } } } } },
+      orderBy: { createdAt: 'asc' },
+      take: 500,
+    }),
+
+  activeAssignments: (scope: TenantScope, caseWhere: Prisma.CaseWhereInput) =>
+    scope.db.caseLawyer.groupBy({
+      by: ['lawyerId', 'assignmentRole'],
+      where: { organizationId: scope.organizationId, unassignedAt: null, case: { AND: [caseWhere, { status: { not: 'CLOSED' }, archivedAt: null }] } },
+      _count: { _all: true },
+    }),
+
+  activeMatterCount: (scope: TenantScope, caseWhere: Prisma.CaseWhereInput) =>
+    scope.db.case.count({ where: { AND: [caseWhere, { organizationId: scope.organizationId, status: { not: 'CLOSED' }, archivedAt: null }] } }),
+
+  windowHearings: (scope: TenantScope, caseWhere: Prisma.CaseWhereInput, from: Date, to: Date) =>
+    scope.db.hearing.findMany({
+      where: { organizationId: scope.organizationId, deletedAt: null, status: 'SCHEDULED', startAt: { gte: from, lt: to }, case: caseWhere },
+      select: { assignedLawyerId: true, startAt: true },
+      take: 5000,
+    }),
+
+  openTasksBy: (scope: TenantScope, userIds: string[], taskWhere: Prisma.TaskWhereInput, caseWhere: Prisma.CaseWhereInput, now: Date) => {
+    const base: Prisma.TaskWhereInput = {
+      AND: [
+        taskWhere,
+        { organizationId: scope.organizationId, deletedAt: null, status: { not: 'DONE' }, assigneeId: { in: userIds } },
+        { OR: [{ caseId: null }, { case: { is: caseWhere } }] },
+      ],
+    };
+    return Promise.all([
+      scope.db.task.groupBy({ by: ['assigneeId'], where: base, _count: { _all: true } }),
+      scope.db.task.groupBy({ by: ['assigneeId'], where: { AND: [base, { dueDate: { lt: now } }] }, _count: { _all: true } }),
+    ]);
+  },
+
+  openObligationsBy: (scope: TenantScope, userIds: string[], caseWhere: Prisma.CaseWhereInput) =>
+    scope.db.obligation.groupBy({
+      by: ['ownerId'],
+      where: { organizationId: scope.organizationId, ownerId: { in: userIds }, status: { in: ['OPEN', 'IN_PROGRESS'] }, case: caseWhere },
+      _count: { _all: true },
+    }),
 };
 
 export type InsightHearingRow = Awaited<ReturnType<typeof insightsRepository.upcomingHearings>>[number];
