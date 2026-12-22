@@ -18,3 +18,12 @@ allowBuilds:
 minimumReleaseAge: 10080
 blockExoticSubdeps: true
 trustPolicy: no-downgrade
+
+# Security overrides, scoped to the Prisma CLI's config loader only (not global):
+# - deepmerge-ts < 8.0.0: GHSA-ggr8-5vv4-36mx (stack exhaustion on recursive objects)
+# - effect <= 3.22.0: GHSA-7589-6fvf-x4pw (ReDoS in Schema.TemplateLiteral)
+# @prisma/config@6.19.3 pins deepmerge-ts 7.1.5 and effect 3.21.0. Prisma's own @prisma/config 7.x
+# ships deepmerge-ts 8.0.2. Remove these when Prisma is upgraded past both pins.
+overrides:
+  '@prisma/config>deepmerge-ts': 8.0.2
+  '@prisma/config>effect': 3.22.6

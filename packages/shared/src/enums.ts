@@ -266,3 +266,58 @@ export const OBLIGATION_STATUS_LABELS = labels<ObligationStatus>({
   COMPLIED: 'Complied',
   WAIVED: 'Waived',
 });
+
+/** How one matter relates to another (case relationship graph). Read "this matter is <kind> the other". */
+export const CASE_LINK_KINDS = [
+  'APPEAL_OF',
+  'REVISION_OF',
+  'CONNECTED',
+  'TRANSFERRED_FROM',
+  'INTERIM_APPLICATION_IN',
+  'REMANDED_FROM',
+  'SAME_PARTIES',
+  'OTHER',
+] as const;
+export type CaseLinkKind = (typeof CASE_LINK_KINDS)[number];
+export const CASE_LINK_KIND_LABELS = labels<CaseLinkKind>({
+  APPEAL_OF: 'Appeal of',
+  REVISION_OF: 'Revision of',
+  CONNECTED: 'Connected with',
+  TRANSFERRED_FROM: 'Transferred from',
+  INTERIM_APPLICATION_IN: 'Interim application in',
+  REMANDED_FROM: 'Remanded from',
+  SAME_PARTIES: 'Same parties as',
+  OTHER: 'Related to',
+});
+/** The same relation read from the other matter's side. */
+export const CASE_LINK_INVERSE_LABELS = labels<CaseLinkKind>({
+  APPEAL_OF: 'Appealed in',
+  REVISION_OF: 'Revised in',
+  CONNECTED: 'Connected with',
+  TRANSFERRED_FROM: 'Transferred to',
+  INTERIM_APPLICATION_IN: 'Has interim application',
+  REMANDED_FROM: 'Remanded to',
+  SAME_PARTIES: 'Same parties as',
+  OTHER: 'Related to',
+});
+
+/** Kind of court direction found in an order (order-to-deadline proposals). */
+export const ORDER_PROPOSAL_KINDS = ['COURT_DIRECTION', 'FILING', 'DEPOSIT', 'SERVICE', 'HEARING_DATE'] as const;
+export type OrderProposalKind = (typeof ORDER_PROPOSAL_KINDS)[number];
+export const ORDER_PROPOSAL_KIND_LABELS = labels<OrderProposalKind>({
+  COURT_DIRECTION: 'Court direction',
+  FILING: 'Filing',
+  DEPOSIT: 'Deposit',
+  SERVICE: 'Service',
+  HEARING_DATE: 'Next date',
+});
+
+/** Workload band of an advocate (thresholds in the API: insights.service WORKLOAD_RULES). */
+export const WORKLOAD_BANDS = ['LIGHT', 'BALANCED', 'HEAVY', 'OVERLOADED'] as const;
+export type WorkloadBand = (typeof WORKLOAD_BANDS)[number];
+export const WORKLOAD_BAND_LABELS = labels<WorkloadBand>({
+  LIGHT: 'Light',
+  BALANCED: 'Balanced',
+  HEAVY: 'Heavy',
+  OVERLOADED: 'Overloaded',
+});

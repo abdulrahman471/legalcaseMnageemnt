@@ -1,0 +1,6 @@
+{
+  // Every .sql file in this repository is PostgreSQL (Prisma migrations, infra/postgres/init).
+  // The SQL Server (mssql) extension checks .sql files as T-SQL and reports false errors on
+  // PostgreSQL syntax such as DO $$ ... $$, IF ... THEN ... END IF and SET lock_timeout.
+  "mssql.intelliSense.enableErrorChecking": false
+}

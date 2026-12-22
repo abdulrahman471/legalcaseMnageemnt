@@ -213,6 +213,7 @@ model User {
   invoicesCancelled   Invoice[]                @relation("InvoiceCanceller")
   paymentsRecorded    Payment[]                @relation("PaymentRecorder")
   paymentsVoided      Payment[]                @relation("PaymentVoider")
+  caseLinksCreated    CaseLink[]               @relation("CaseLinkCreator")
 
   @@map("users")
 }
@@ -335,6 +336,7 @@ model Organization {
   invoices            Invoice[]
   invoiceLines        InvoiceLine[]
   payments            Payment[]
+  caseLinks           CaseLink[]
 
   @@index([isActive])
   @@map("organizations")
@@ -647,6 +649,8 @@ model Case {
   timeEntries     TimeEntry[]
   expenses        Expense[]
   invoices        Invoice[]
+  linksFrom       CaseLink[]           @relation("CaseLinkFrom")
+  linksTo         CaseLink[]           @relation("CaseLinkTo")
 
   @@unique([organizationId, caseRef])
   @@unique([organizationId, id])
@@ -1448,4 +1452,41 @@ model Payment {
   @@index([organizationId, invoiceId])
   @@index([organizationId, receivedOn])
   @@map("payments")
+}
+
+// ============================================================================ Case relationships
+// A recorded link between two matters of the same firm (appeal of, revision of, connected…).
+// Composite tenant FKs keep both ends in the firm; a link is removed, never edited.
+// See migration 20261224100000_case_links.
+
+enum CaseLinkKind {
+  APPEAL_OF
+  REVISION_OF
+  CONNECTED
+  TRANSFERRED_FROM
+  INTERIM_APPLICATION_IN
+  REMANDED_FROM
+  SAME_PARTIES
+  OTHER
+}
+
+model CaseLink {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  fromCaseId     String       @db.Uuid
+  toCaseId       String       @db.Uuid
+  kind           CaseLinkKind
+  note           String?      @db.VarChar(500)
+  createdById    String       @db.Uuid
+  createdAt      DateTime     @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  fromCase     Case         @relation("CaseLinkFrom", fields: [organizationId, fromCaseId], references: [organizationId, id], onDelete: Restrict)
+  toCase       Case         @relation("CaseLinkTo", fields: [organizationId, toCaseId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    User         @relation("CaseLinkCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, fromCaseId, toCaseId, kind])
+  @@index([organizationId, toCaseId])
+  @@map("case_links")
 }

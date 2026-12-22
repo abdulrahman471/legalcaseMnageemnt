@@ -9,9 +9,8 @@
     "noEmit": true,
     "allowImportingTsExtensions": false,
     "types": ["vite/client", "node"],
-    "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"],
+      "@/*": ["./src/*"],
       "@lexflow/shared": ["../packages/shared/src/index.ts"]
     }
   },
