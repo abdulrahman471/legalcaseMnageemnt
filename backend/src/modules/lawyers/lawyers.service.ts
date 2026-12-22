@@ -1,13 +1,19 @@
+import { ASSIGNMENT_ROLE_LABELS } from '@lexflow/shared';
 import { withTenant, type TenantScope } from '../../shared/db/prisma';
 import { conflict, notFound, unprocessable } from '../../shared/errors';
 import type { Actor } from '../../shared/http/context';
 import { auditService } from '../audit/audit.service';
+// Circular with cases.service (which imports this module); only used inside functions, so safe.
+import { casesService } from '../cases/cases.service';
+import { notificationsService } from '../notifications/notifications.service';
 import { lawyersRepository } from './lawyers.repository';
-import type { LawyerDto, StaffDto } from './lawyers.types';
-import type { CreateLawyerBody, CreateStaffBody, ListLawyersQuery, UpdateLawyerBody, UpdateStaffBody } from './lawyers.validation';
+import type { HandoverPreviewDto, HandoverResultDto, LawyerDto, StaffDto } from './lawyers.types';
+import type { CreateLawyerBody, CreateStaffBody, HandoverBody, ListLawyersQuery, UpdateLawyerBody, UpdateStaffBody } from './lawyers.validation';
 
 type LawyerRow = NonNullable<Awaited<ReturnType<typeof lawyersRepository.findById>>>;
 type StaffRow = NonNullable<Awaited<ReturnType<typeof lawyersRepository.findStaff>>>;
+
+const PREVIEW_LIMIT = 10;
 
 const EMPTY_WORKLOAD = { activeCases: 0, upcomingHearings: 0, openTasks: 0 };
 
@@ -127,5 +133,168 @@ export const lawyersService = {
       const updated = await lawyersRepository.updateStaff(scope, id, body);
       await auditService.record(scope, actor, { action: 'staff.update', resourceType: 'StaffProfile', resourceId: id, before, after: updated });
       return toStaffDto(updated);
+    }),
+
+  // ---- BL-R1-07 advocate handover
+
+  /** What a handover would move: counts plus the first few items of each kind. */
+  handoverPreview: (actor: Actor, id: string) =>
+    withTenant(actor.auth.organizationId, async (scope): Promise<HandoverPreviewDto> => {
+      const lawyer = await lawyersRepository.findById(scope, id);
+      if (!lawyer) throw notFound('Advocate');
+      const now = new Date();
+      const caseWhere = lawyersRepository.handoverCaseWhere(scope, id);
+      const hearingWhere = lawyersRepository.handoverHearingWhere(scope, id, now);
+      const taskWhere = lawyersRepository.handoverTaskWhere(scope, lawyer.userId);
+      const [caseCount, hearingCount, taskCount, cases, hearings, tasks] = await Promise.all([
+        lawyersRepository.countAssignments(scope, caseWhere),
+        lawyersRepository.countHearings(scope, hearingWhere),
+        lawyersRepository.countTasks(scope, taskWhere),
+        lawyersRepository.handoverAssignments(scope, caseWhere, PREVIEW_LIMIT),
+        lawyersRepository.handoverHearings(scope, hearingWhere, PREVIEW_LIMIT),
+        lawyersRepository.handoverTasks(scope, taskWhere, PREVIEW_LIMIT),
+      ]);
+      return {
+        lawyer: { id: lawyer.id, fullName: lawyer.membership.user.fullName, isActive: lawyer.isActive },
+        counts: { cases: caseCount, hearings: hearingCount, tasks: taskCount },
+        cases: cases.map((a) => ({ assignmentId: a.id, assignmentRole: a.assignmentRole, case: a.case })),
+        hearings: hearings.map((h) => ({ id: h.id, startAt: h.startAt, hearingType: h.hearingType, case: h.case })),
+        tasks,
+      };
+    }),
+
+  /**
+   * Moves an advocate's active matters, future hearings and open tasks to another advocate in ONE
+   * tenant transaction: an audit entry per moved record, a timeline event per matter and one
+   * summary notification to the new assignee.
+   */
+  handover: (actor: Actor, id: string, body: HandoverBody) =>
+    withTenant(actor.auth.organizationId, async (scope): Promise<HandoverResultDto> => {
+      const from = await lawyersRepository.findById(scope, id);
+      if (!from) throw notFound('Advocate');
+      if (body.toLawyerId === id) throw unprocessable('Choose a different advocate to hand the work over to', [{ path: 'toLawyerId', message: 'Cannot hand over to the same advocate' }]);
+      const to = await lawyersService.assertActiveLawyer(scope, body.toLawyerId);
+      const fromName = from.membership.user.fullName;
+      const toName = to.membership.user.fullName;
+      const note = body.note ?? null;
+      const now = new Date();
+      const moved = { cases: 0, hearings: 0, tasks: 0 };
+      const hearingClashes: HandoverResultDto['hearingClashes'] = [];
+
+      if (body.cases) {
+        const assignments = await lawyersRepository.handoverAssignments(scope, lawyersRepository.handoverCaseWhere(scope, id));
+        const existing = new Map(
+          (await lawyersRepository.activeAssignmentsOn(scope, to.id, assignments.map((a) => a.caseId))).map((a) => [a.caseId, a]),
+        );
+        for (const a of assignments) {
+          await lawyersRepository.updateAssignment(scope, a.id, { unassignedAt: now });
+          // Same rules as casesService.assignLawyer: one LEAD per matter. The outgoing advocate's role
+          // carries over; if the target is already on the matter we keep their row (no duplicate) and
+          // only promote it when the outgoing advocate was the lead.
+          const current = existing.get(a.caseId);
+          let targetAssignmentId: string;
+          let role = a.assignmentRole;
+          if (current) {
+            targetAssignmentId = current.id;
+            if (a.assignmentRole === 'LEAD' && current.assignmentRole !== 'LEAD') {
+              await lawyersRepository.updateAssignment(scope, current.id, { assignmentRole: 'LEAD' });
+            } else {
+              role = current.assignmentRole;
+            }
+          } else {
+            const created = await lawyersRepository.createAssignment(scope, {
+              caseId: a.caseId,
+              lawyerId: to.id,
+              assignmentRole: a.assignmentRole,
+              assignedById: actor.auth.userId,
+            });
+            targetAssignmentId = created.id;
+          }
+          await casesService.recordEvent(
+            scope,
+            actor.auth.userId,
+            a.caseId,
+            'ADVOCATE_HANDOVER',
+            `Handed over from ${fromName} to ${toName} (${ASSIGNMENT_ROLE_LABELS[role]})`,
+            { fromLawyerId: from.id, toLawyerId: to.id, previousRole: a.assignmentRole, role, note },
+          );
+          await auditService.record(scope, actor, {
+            action: 'case.lawyer_handover',
+            resourceType: 'CaseLawyer',
+            resourceId: targetAssignmentId,
+            before: { caseId: a.caseId, assignmentId: a.id, lawyerId: from.id, assignmentRole: a.assignmentRole },
+            after: { caseId: a.caseId, assignmentId: targetAssignmentId, lawyerId: to.id, assignmentRole: role },
+            metadata: { note },
+          });
+          moved.cases++;
+        }
+      }
+
+      if (body.hearings) {
+        const hearings = await lawyersRepository.handoverHearings(scope, lawyersRepository.handoverHearingWhere(scope, id, now));
+        for (const h of hearings) {
+          const clash = await lawyersRepository.overlappingHearing(scope, to.id, h.startAt, h.endAt, [h.id]);
+          if (clash) hearingClashes.push({ hearingId: h.id, caseRef: h.case.caseRef, startAt: h.startAt });
+          await lawyersRepository.setHearingLawyer(scope, h.id, to.id);
+          // The "Appearing advocate" participant follows the hearing to the new advocate.
+          const participants = await lawyersRepository.participantsOf(scope, h.id, [from.userId, to.userId]);
+          const targetPresent = participants.some((p) => p.userId === to.userId);
+          for (const p of participants.filter((x) => x.userId === from.userId && x.role === 'Appearing advocate')) {
+            if (targetPresent) await lawyersRepository.deleteParticipant(scope, p.id);
+            else await lawyersRepository.updateParticipantUser(scope, p.id, to.userId);
+          }
+          await auditService.record(scope, actor, {
+            action: 'hearing.handover',
+            resourceType: 'Hearing',
+            resourceId: h.id,
+            before: { assignedLawyerId: from.id },
+            after: { assignedLawyerId: to.id },
+            metadata: { note, clash: !!clash },
+          });
+          moved.hearings++;
+        }
+      }
+
+      if (body.tasks) {
+        const tasks = await lawyersRepository.handoverTasks(scope, lawyersRepository.handoverTaskWhere(scope, from.userId));
+        for (const t of tasks) {
+          await lawyersRepository.setTaskAssignee(scope, t.id, to.userId);
+          await auditService.record(scope, actor, {
+            action: 'task.handover',
+            resourceType: 'Task',
+            resourceId: t.id,
+            before: { assigneeId: from.userId },
+            after: { assigneeId: to.userId },
+            metadata: { note },
+          });
+          moved.tasks++;
+        }
+      }
+
+      await auditService.record(scope, actor, {
+        action: 'lawyer.handover',
+        resourceType: 'LawyerProfile',
+        resourceId: from.id,
+        after: { toLawyerId: to.id, moved },
+        metadata: { note, requested: { cases: body.cases, hearings: body.hearings, tasks: body.tasks } },
+      });
+
+      const total = moved.cases + moved.hearings + moved.tasks;
+      if (total > 0) {
+        const parts = [
+          moved.cases ? `${moved.cases} matter${moved.cases === 1 ? '' : 's'}` : null,
+          moved.hearings ? `${moved.hearings} hearing${moved.hearings === 1 ? '' : 's'}` : null,
+          moved.tasks ? `${moved.tasks} task${moved.tasks === 1 ? '' : 's'}` : null,
+        ].filter(Boolean);
+        await notificationsService.notify(scope, actor.auth.userId, {
+          userId: to.userId,
+          type: 'WORK_HANDOVER',
+          title: `Work handed over to you from ${fromName}`.slice(0, 200),
+          body: `${parts.join(', ')}${note ? ` — ${note}` : ''}`.slice(0, 1000),
+          link: `/team/${to.id}`,
+        });
+      }
+
+      return { from: { id: from.id, fullName: fromName }, to: { id: to.id, fullName: toName }, moved, hearingClashes };
     }),
 };

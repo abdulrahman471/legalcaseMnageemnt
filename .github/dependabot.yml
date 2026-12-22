@@ -1,0 +1,46 @@
+# Dependency update and vulnerability alerts (no secrets needed).
+# Takes effect once the repository is on GitHub with Dependabot enabled in Settings → Code security.
+version: 2
+updates:
+  # pnpm workspace (root lockfile covers backend, frontend and packages/shared)
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 10
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    labels: [dependencies]
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      timezone: Asia/Kolkata
+    labels: [dependencies, ci]
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker-compose
+    directory: /infra
+    schedule:
+      interval: monthly
+      timezone: Asia/Kolkata
+    labels: [dependencies, infra]
+    cooldown:
+      default-days: 7
+
+  # Base images of the release Dockerfiles (node, nginx-unprivileged)
+  - package-ecosystem: docker
+    directory: /infra/docker
+    schedule:
+      interval: weekly
+      timezone: Asia/Kolkata
+    labels: [dependencies, infra]
+    cooldown:
+      default-days: 7

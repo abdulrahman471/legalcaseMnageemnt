@@ -29,6 +29,24 @@ export interface DocumentDto {
   canDownload: boolean;
 }
 
+/** One entry of a document's version history (newest first). */
+export interface DocumentVersionHistoryDto extends DocumentVersionDto {
+  id: string;
+  uploadedBy: { id: string; fullName: string };
+  /** True for the version served by the plain download endpoint. */
+  isCurrent: boolean;
+}
+
+/** A soft-deleted document, as listed in "Recently deleted". */
+export interface DeletedDocumentDto extends DocumentDto {
+  deletedAt: Date;
+  deletedBy: { id: string; fullName: string } | null;
+  /** Last moment the document can be restored (deletedAt + restore window). */
+  restorableUntil: Date;
+  /** False once the restore window has passed. */
+  canRestore: boolean;
+}
+
 export interface DocumentAccessDto {
   id: string;
   action: string;

@@ -42,13 +42,14 @@ See [API_CREDENTIAL_REGISTER.md](API_CREDENTIAL_REGISTER.md) for external provid
 | --- | --- | --- | --- |
 | `lexflow` (`POSTGRES_USER`) | SUPERUSER (image bootstrap) | the databases `lexflow_db`, `lexflow_test` | DBA / bootstrap script only — never the API, migrations or seeds |
 | `lexflow_migrator` | LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS | `public` schema and every object in it; database `lexflow_shadow` | `DIRECT_DATABASE_URL` (Prisma migrate, seeds), `SHADOW_DATABASE_URL` |
-| `lexflow_app` | LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS | nothing | `DATABASE_URL` (the API at runtime) |
+| `lexflow_app` | LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS | nothing | `DATABASE_URL` (the API at runtime). Setting `app.rls_bypass` has **no effect** for this role |
+| `lexflow_system` | LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS, same DML grants as `lexflow_app` | nothing | `SYSTEM_DATABASE_URL` (the API's identity flows: login, refresh, invite acceptance, session checks). The only runtime login for which `app.rls_bypass` works (migration `20261222090000_restrict_rls_bypass`). Name is fixed; password from `SYSTEM_DB_PASSWORD` |
 
 - `lexflow_app` holds only the DML GRANTs applied by the migrations: no access to `_prisma_migrations`, read-only on `permissions`/`court_types`, no UPDATE/DELETE on `audit_logs`, `document_access_logs`, `case_events`.
 - All 26 tenant tables have `FORCE ROW LEVEL SECURITY`, so the schema owner `lexflow_migrator` is bound by the tenant policies too. Seeds therefore set the transaction-local `app.rls_bypass` explicitly.
 - `PUBLIC` has no CONNECT/TEMP on the LEXFLOW databases, and no CREATE on schema `public`.
 - **Residual risk (documented):** `app.rls_bypass` is a custom setting that any session can set. RLS protects against application query bugs (a forgotten `organizationId` filter), not against an attacker who can execute arbitrary SQL as `lexflow_app`. The API only sets it inside `withSystem` (identity flows), and parameterized Prisma queries are the SQL-injection control.
-- **Test isolation:** the test runner reads `TEST_DATABASE_URL` / `TEST_DIRECT_DATABASE_URL` and refuses to start unless **both** point at a database whose name contains `test`.
+- **Test isolation:** the test runner reads `TEST_DATABASE_URL` / `TEST_DIRECT_DATABASE_URL` / `TEST_SYSTEM_DATABASE_URL` and refuses to start unless **all three** point at a database whose name contains `test`.
 
 ---
 
@@ -60,17 +61,64 @@ See [API_CREDENTIAL_REGISTER.md](API_CREDENTIAL_REGISTER.md) for external provid
 | `POSTGRES_USER/PASSWORD/DB/PORT`, `MIGRATOR_DB_USER/PASSWORD`, `APP_DB_USER/PASSWORD` | **Required** (Docker) | Role bootstrap | see `.env.example` (development values only) |
 | `DATABASE_URL` | **Required** | Runtime connection (`lexflow_app`) | `lexflow_db` |
 | `DIRECT_DATABASE_URL`, `SHADOW_DATABASE_URL` | **Required** for migrate/seed | Migration connection (`lexflow_migrator`) | `lexflow_db`, `lexflow_shadow` |
-| `TEST_DATABASE_URL`, `TEST_DIRECT_DATABASE_URL` | **Required** for tests | Isolated test database | `lexflow_test` |
+| `SYSTEM_DATABASE_URL` | **Required** | Identity-flow connection (`lexflow_system`); must differ from `DATABASE_URL` | `lexflow_db` |
+| `TEST_DATABASE_URL`, `TEST_DIRECT_DATABASE_URL`, `TEST_SYSTEM_DATABASE_URL` | **Required** for tests | Isolated test database | `lexflow_test` |
+| `PII_ENCRYPTION_KEY`, `PII_ENCRYPTION_KEY_ID`, `PII_ENCRYPTION_PREVIOUS_KEYS` | **Required** (key) | Encrypts client PAN at rest (32 random bytes, base64). Keep it out of database backups; losing it makes stored PAN unrecoverable | — |
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `ARGON2_*` | **Required** | Token signing, password hashing | random 96-hex strings |
-| `STORAGE_PROVIDER`, `STORAGE_LOCAL_DIR`, `MAX_UPLOAD_MB` | **Required** | Private document vault | `local`, `./uploads`, `25` |
-| `EMAIL_PROVIDER`, `EMAIL_*` | Optional | Invitations, verification, reset | `console` |
+| `STORAGE_PROVIDER`, `STORAGE_LOCAL_DIR`, `MAX_UPLOAD_MB` | **Required** | Private document vault (`local` or `s3`) | `local`, `./uploads`, `25` |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, `S3_SERVER_SIDE_ENCRYPTION` | Required when `STORAGE_PROVIDER=s3` (endpoint/path-style/SSE optional) | Cloudflare R2 / AWS S3 / MinIO bucket | empty (local storage) |
+| `MALWARE_SCAN`, `CLAMAV_HOST`, `CLAMAV_PORT`, `CLAMAV_TIMEOUT_MS`, `MALWARE_SCAN_FAIL_CLOSED` | Optional (`CLAMAV_HOST` required when `MALWARE_SCAN=clamav`) | ClamAV scan of every upload and new version | `off`, —, `3310`, `30000`, `true` |
+| `EMAIL_PROVIDER`, `EMAIL_FROM`, `EMAIL_*` | Optional in dev; `console`/`memory` refused in production | Invitations, verification, reset | `console` |
+| `RESEND_API_KEY` | Required when `EMAIL_PROVIDER=resend` (with a non-`.local` `EMAIL_FROM`) | Resend over SMTP | empty |
+| `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE` | Optional (warning in production if unset) | API error monitoring | empty, `NODE_ENV`, `0` |
 | `VITE_API_BASE_URL`, `VITE_API_PROXY_TARGET` | Optional | Frontend API base / dev proxy | `/api/v1`, `http://localhost:4000` |
+| `VITE_SENTRY_DSN`, `VITE_SENTRY_ENVIRONMENT` | Optional | Browser error monitoring. The DSN is public by Sentry's design; **no other secret may be a `VITE_*` variable** (all are shipped to browsers) | empty, Vite mode |
 | `REDIS_URL` | Not used in R1 | BullMQ (Release 2) | `redis://localhost:6379` |
-| `OBJECT_STORAGE_*`, `MICROSOFT_*`, `SLACK_*`, `TWILIO_*`, `PAYMENT_*`, `SENTRY_DSN` | Not used in R1 | Future integrations | empty |
+| `OBJECT_STORAGE_ACCESS_KEY`, `OBJECT_STORAGE_SECRET_KEY` | Docker only | Root credentials of the local MinIO container (`optional-tools` profile) | `lexflowminio` / `lexflowminio123` |
+| Razorpay, WhatsApp, OpenAI, eCourts provider, Google Maps, Microsoft, Slack, Twilio | **Not implemented** | Listed commented-out in `.env.example` under "Planned — NOT implemented"; no code reads them | — |
+
+Startup validation: when a provider is selected, its required variables must be present or the API refuses to start with a message naming them (values are never printed). Empty values (`KEY=`) count as unset. At startup the API logs one line per integration (`enabled`, `provider`, missing variable names) plus any production warnings. Administrators (`org:manage`) can see live status at `GET /api/v1/organizations/current/integrations` (no hosts, buckets, keys or DSNs are returned).
+
+### 4.2 Enabling the integrations
+
+Nothing below is needed for local development or tests. Use separate credentials for development, staging and production, restrict every key to the minimum scope, and rotate a key immediately if it may have leaked.
+
+**Resend (transactional email)** — verify a sending domain in Resend, create an API key with *sending access* only, then:
+`EMAIL_PROVIDER=resend`, `RESEND_API_KEY=<key>`, `EMAIL_FROM=LEXFLOW <noreply@your-verified-domain>`. The API connects to `smtp.resend.com:465` (implicit TLS) as user `resend`. For local SMTP testing use Mailpit instead: `EMAIL_PROVIDER=smtp`, `EMAIL_HOST=localhost`, `EMAIL_PORT=1025`.
+
+**Cloudflare R2 / S3-compatible storage** — create a private bucket and a token limited to object read/write/delete on that bucket, then:
+`STORAGE_PROVIDER=s3`, `S3_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, `S3_REGION=auto`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`; leave `S3_FORCE_PATH_STYLE=false` and `S3_SERVER_SIDE_ENCRYPTION` empty for R2 (R2 encrypts at rest). AWS: leave `S3_ENDPOINT` empty, set the bucket region, optionally `S3_SERVER_SIDE_ENCRYPTION=AES256`. Files already stored under `local` are **not** moved automatically; copy them to the bucket (same keys) before switching an environment that has documents.
+
+**Local MinIO for S3 testing** — the `minio/minio` image named in `infra/docker-compose.yml` is no longer pullable from Docker Hub (checked 2026-12-22). A throw-away alternative that works:
+```bash
+docker run -d --name lexflow-minio-test --user 0:0 -p 127.0.0.1:9000:9000 \
+  -e MINIO_ROOT_USER=lexflowminio -e MINIO_ROOT_PASSWORD=lexflowminio123 \
+  cgr.dev/chainguard/minio:latest server /data
+cd backend && TEST_S3_ENDPOINT=http://127.0.0.1:9000 TEST_S3_ACCESS_KEY_ID=lexflowminio \
+  TEST_S3_SECRET_ACCESS_KEY=lexflowminio123 npx vitest run test/storage-s3.test.ts
+docker stop lexflow-minio-test && docker rm lexflow-minio-test
+```
+`storage-s3.test.ts` is skipped unless `TEST_S3_ENDPOINT` is set; it creates the bucket `lexflow-test-documents` if missing and deletes the objects it wrote.
+
+**ClamAV (malware scanning)** — run clamd (e.g. the official `clamav/clamav` image) on a private network only, keep signatures current (freshclam), and set its `StreamMaxLength` to at least `MAX_UPLOAD_MB`. Then `MALWARE_SCAN=clamav`, `CLAMAV_HOST=<private host>`, `CLAMAV_PORT=3310`. Keep `MALWARE_SCAN_FAIL_CLOSED=true` so uploads are refused (503) while the scanner is down; `false` accepts unscanned uploads and logs a warning.
+
+**Sentry** — create separate Node and React projects (and DSNs) per environment. API: `SENTRY_DSN`, optionally `SENTRY_ENVIRONMENT` and `SENTRY_TRACES_SAMPLE_RATE` (keep `0` unless tracing is approved). Web: `VITE_SENTRY_DSN` (and `VITE_SENTRY_ENVIRONMENT`) in `frontend/.env` or the build environment — Vite reads `VITE_*` from the `frontend/` directory. Only 5xx API errors are reported, after scrubbing (see `docs/security/SECURITY_AND_PRIVACY_REQUIREMENTS.md` C-23).
 
 ---
 
+### 4.1 One-time upgrade of an existing local database (2026-12-22 security changes)
+
+A database created before 2026-12-22 needs these steps once. They are additive and keep all data:
+
+1. Add `SYSTEM_DB_PASSWORD`, `SYSTEM_DATABASE_URL`, `TEST_SYSTEM_DATABASE_URL`, `PII_ENCRYPTION_KEY` and `PII_ENCRYPTION_KEY_ID` to `.env` (see `.env.example`).
+2. Create the `lexflow_system` role: re-run the init script (§2 step 3).
+3. `pnpm --filter @lexflow/backend db:deploy` applies `restrict_rls_bypass` and `client_pan_encryption`.
+4. `pnpm --filter @lexflow/backend pii:backfill` is a dry run that shows how many PAN values are still plaintext. Then run it with `--apply` to encrypt them.
+5. Tests: `pnpm --filter @lexflow/backend test` (the test DB is migrated automatically). For E2E, run `pnpm test:e2e`; add `PW_CHANNEL=msedge` to use an installed Edge instead of the Playwright Chromium download.
+
 ## 5. Development Troubleshooting
+
+- **API fails at start with a `lexflow_system` authentication or permission error**: steps 1–3 of §4.1 are missing.
 
 - **Port 5432 conflict**: set `POSTGRES_PORT` in `.env` and update the port in every `*_DATABASE_URL`.
 - **`permission denied` during `migrate`**: check `DIRECT_DATABASE_URL` uses `lexflow_migrator`, then re-apply the init script (step 3) to restore ownership.

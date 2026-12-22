@@ -2,18 +2,21 @@ import type { Prisma } from '@prisma/client';
 import { HEARING_TYPE_LABELS } from '@lexflow/shared';
 import { withTenant, type TenantScope } from '../../shared/db/prisma';
 import { AppError, notFound, unprocessable } from '../../shared/errors';
-import type { Actor, MemberAuth } from '../../shared/http/context';
-import { formatIstDateTime } from '../../shared/format';
+import { can, type Actor, type MemberAuth } from '../../shared/http/context';
+import { buildIcs } from '../../shared/calendar/ics';
+import { formatIstDateTime, istYmd } from '../../shared/format';
 import { pageMeta } from '../../shared/validation';
 import { auditService } from '../audit/audit.service';
 import { caseAccessWhere, casesService } from '../cases/cases.service';
 import { courtsService } from '../courts/courts.service';
 import { lawyersService } from '../lawyers/lawyers.service';
 import { notificationsService } from '../notifications/notifications.service';
+import { taskAccessWhere } from '../tasks/tasks.service';
 import { usersService } from '../users/users.service';
 import { hearingsRepository } from './hearings.repository';
-import type { HearingConflict, HearingDto } from './hearings.types';
+import type { HearingConflict, HearingDto, RelatedTaskDto } from './hearings.types';
 import type {
+  CalendarExportQuery,
   CalendarQuery,
   ConflictsQuery,
   CreateHearingBody,
@@ -24,6 +27,14 @@ import type {
 } from './hearings.validation';
 
 const MINUTE = 60_000;
+const IST_OFFSET = 330 * MINUTE;
+const RELATED_TASK_LIMIT = 20;
+
+/** Last instant of the India Standard Time calendar day containing `d` (IST has no DST). */
+const endOfIstDay = (d: Date): Date => {
+  const ist = new Date(d.getTime() + IST_OFFSET);
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), 23, 59, 59, 999) - IST_OFFSET);
+};
 
 type HearingRow = Awaited<ReturnType<typeof hearingsRepository.create>>;
 
@@ -152,6 +163,38 @@ export const hearingsService = {
       const { items, total } = await hearingsRepository.list(scope, where, q);
       return { items: items.map(toDto), meta: pageMeta(q, total) };
     }),
+
+  /**
+   * One-off .ics export of the same hearings the calendar shows (cancelled ones excluded). Audited:
+   * the file leaves LEXFLOW and is usually imported into a third-party calendar.
+   */
+  calendarIcs: async (actor: Actor, q: CalendarExportQuery) => {
+    const hearings = await hearingsService.calendar(actor, { from: q.from, to: q.to, lawyerId: q.lawyerId, courtId: q.courtId, mine: q.mine, includeCancelled: false });
+    const full = q.detail === 'full';
+    const body = buildIcs(
+      'LEXFLOW hearings',
+      hearings.map((h) => ({
+        uid: `${h.id}@lexflow`,
+        start: h.startAt,
+        end: h.endAt,
+        summary: `${HEARING_TYPE_LABELS[h.hearingType]} · ${h.case.caseRef}${full ? ` · ${h.case.title}` : ''}`,
+        description: [
+          h.purpose && full ? `Purpose: ${h.purpose}` : null,
+          h.causeListItemNo ? `Cause-list item: ${h.causeListItemNo}` : null,
+          h.assignedLawyer ? `Advocate: ${h.assignedLawyer.fullName}` : null,
+          'Times are India Standard Time. Check the court\'s official cause list.',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        location: [h.court?.name, h.courtLocation?.benchName, h.courtroom?.roomNumber].filter(Boolean).join(', ') || undefined,
+        status: 'CONFIRMED' as const,
+      })),
+    );
+    await withTenant(actor.auth.organizationId, (scope) =>
+      auditService.record(scope, actor, { action: 'hearing.calendar_export', resourceType: 'Hearing', after: { count: hearings.length, detail: q.detail, from: q.from, to: q.to } }),
+    );
+    return { filename: `lexflow-hearings-${istYmd(q.from)}.ics`, body };
+  },
 
   calendar: (actor: Actor, q: CalendarQuery) =>
     withTenant(actor.auth.organizationId, async (scope) => {
@@ -303,8 +346,12 @@ export const hearingsService = {
     }),
 
   /**
-   * Records what happened in court. When a next date is given (mandatory for adjournments), the
-   * follow-up hearing is created and Case.nextHearingDate is updated in the same transaction.
+   * Records what happened in court. An adjournment needs either the next date or "next date awaited"
+   * (BL-R1-03). With a next date the follow-up hearing is created and Case.nextHearingDate is updated in
+   * the same transaction; the adjourned hearing itself is kept (status ADJOURNED). With "date awaited"
+   * no follow-up is created and the case's next date falls back to any other scheduled hearing (none →
+   * cleared). Open tasks due on or before the adjourned date are returned for optional re-dating; they
+   * are never changed here.
    */
   recordOutcome: (actor: Actor, id: string, body: OutcomeBody) =>
     withTenant(actor.auth.organizationId, async (scope) => {
@@ -321,6 +368,7 @@ export const hearingsService = {
         orderSummary: body.orderSummary ?? null,
         nextHearingDate: body.nextHearingAt ?? null,
       });
+      const dateAwaited = !body.nextHearingAt && body.nextDateAwaited === true;
       if (body.attendedUserIds?.length) await hearingsRepository.markAttendance(scope, id, body.attendedUserIds);
 
       let followUp: HearingRow | null = null;
@@ -368,16 +416,31 @@ export const hearingsService = {
         hearingId: id,
         status: body.status,
         nextHearingAt: body.nextHearingAt ?? null,
+        nextDateAwaited: dateAwaited,
         followUpHearingId: followUp?.id ?? null,
       });
+      if (dateAwaited) {
+        await casesService.recordEvent(scope, actor.auth.userId, hearing.caseId, 'NEXT_DATE_AWAITED', 'Next date awaited', { hearingId: id });
+      }
       await auditService.record(scope, actor, {
         action: 'hearing.outcome',
         resourceType: 'Hearing',
         resourceId: id,
         before: { status: hearing.status },
-        after: { status: body.status, nextHearingAt: body.nextHearingAt ?? null, followUpHearingId: followUp?.id ?? null },
+        after: {
+          status: body.status,
+          nextHearingAt: body.nextHearingAt ?? null,
+          nextDateAwaited: dateAwaited,
+          followUpHearingId: followUp?.id ?? null,
+        },
       });
-      return { hearing: toDto(updated), followUp: followUp ? toDto(followUp) : null, warnings };
+
+      // Work planned around the old date may need to move with the matter (offered, never automatic).
+      const relatedTasks: RelatedTaskDto[] =
+        body.status === 'ADJOURNED' && can(actor.auth, 'tasks:read')
+          ? await hearingsRepository.openTasksDueBy(scope, hearing.caseId, endOfIstDay(hearing.startAt), taskAccessWhere(actor.auth), RELATED_TASK_LIMIT)
+          : [];
+      return { hearing: toDto(updated), followUp: followUp ? toDto(followUp) : null, warnings, relatedTasks };
     }),
 
   cancel: (actor: Actor, id: string, reason: string) =>

@@ -19,16 +19,21 @@ import {
   uuid,
 } from '../../shared/validation';
 
-/** eCourts CNR: 16 characters — 4-letter state/court code, 2-char establishment, 6-digit serial, 4-digit year. */
+/**
+ * eCourts CNR. The only published rule is "16-character alphanumeric, without spaces or hyphens"
+ * (source register §3.1), so that is the hard check. The district layout (state·district letters,
+ * establishment, 6-digit serial, year) is only a soft warning in the UI: High Court and Supreme Court
+ * layouts are not verified and must not be rejected.
+ */
 const cnr = () =>
   // Accept CNRs pasted with spaces or dashes (e.g. "DLCT01-001234-2025"); store the canonical 16 characters.
   optionalText(24)
-    .transform((v) => (v ? v.toUpperCase().replace(/\s|-/g, '') : v))
-    .refine((v) => !v || /^[A-Z]{4}[A-Z0-9]{2}\d{10}$/.test(v), 'CNR must be 16 characters, e.g. DLHC010012342026');
+    .transform((v) => (v ? v.toUpperCase().replace(/[\s-]/g, '') : v))
+    .refine((v) => !v || /^[A-Z0-9]{16}$/.test(v), 'CNR must be 16 letters or digits, e.g. DLCT010012342026');
 
 const filingDate = () =>
   z
-    .union([z.coerce.date(), z.literal(''), z.null()])
+    .union([z.literal(''), z.null(), z.coerce.date()]) // literals first: coerce.date() maps null → 1970
     .optional()
     .transform((v) => (v === '' || v === null ? null : v))
     .refine((v) => !v || v.getTime() <= Date.now() + 24 * 60 * 60 * 1000, 'Filing date cannot be in the future');
@@ -98,11 +103,31 @@ export const updateCaseBody = z.object({
 });
 export type UpdateCaseBody = z.infer<typeof updateCaseBody>;
 
-export const changeStatusBody = z.object({
-  status: z.enum(CASE_STATUSES),
-  outcome: z.enum(CASE_OUTCOMES).optional(),
-  reason: optionalText(500),
-});
+export const changeStatusBody = z
+  .object({
+    status: z.enum(CASE_STATUSES),
+    outcome: z.enum(CASE_OUTCOMES).optional(),
+    reason: optionalText(500),
+    /**
+     * BL-R1-06: date of disposal (defaults to now). Stored in Case.closedAt — a dedicated disposal-date
+     * column is a later schema item. Same one-day tolerance as the filing date (date-only input in IST).
+     */
+    disposalDate: z
+      .union([z.literal(''), z.null(), z.coerce.date({ message: 'Must be a valid date' })]) // literals first: coerce.date() maps null → 1970
+      .transform((v) => (v === '' || v === null ? undefined : v))
+      .refine((v) => !v || v.getTime() <= Date.now() + 24 * 60 * 60 * 1000, 'Disposal date cannot be in the future')
+      .optional(),
+    /** BL-R1-06: cancel the matter's future scheduled hearings when closing. Never implied — only when true. */
+    cancelFutureHearings: z.boolean().optional(),
+  })
+  .refine((b) => b.status === 'CLOSED' || !b.disposalDate, {
+    message: 'A disposal date only applies when closing the case',
+    path: ['disposalDate'],
+  })
+  .refine((b) => b.status === 'CLOSED' || !b.cancelFutureHearings, {
+    message: 'Hearings can only be cancelled together with closing the case',
+    path: ['cancelFutureHearings'],
+  });
 export type ChangeStatusBody = z.infer<typeof changeStatusBody>;
 
 export const changeStageBody = z.object({ stage: z.string().trim().min(1).max(40) });
@@ -143,3 +168,14 @@ export const eventsQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
 export type EventsQuery = z.infer<typeof eventsQuery>;
+
+/** BL-R1-01 soft duplicate check while registering or editing a case (warn, never block). */
+export const duplicateCheckBody = z
+  .object({
+    cnrNumber: cnr(),
+    courtCaseNumber: optionalText(80),
+    courtId: optionalUuid(),
+    excludeId: uuid().optional(),
+  })
+  .refine((b) => !!(b.cnrNumber || b.courtCaseNumber), { message: 'Give a CNR or a court case number' });
+export type DuplicateCheckBody = z.infer<typeof duplicateCheckBody>;

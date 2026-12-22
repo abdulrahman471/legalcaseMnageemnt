@@ -1,7 +1,15 @@
 import { downloadRateLimit } from '../../middleware/security';
 import { createModuleRouter } from '../../shared/http/router';
 import { documentsController as c } from './documents.controller';
-import { documentIdParams, listDocumentsQuery, updateDocumentBody, uploadDocumentBody } from './documents.validation';
+import {
+  documentIdParams,
+  documentVersionParams,
+  listDeletedDocumentsQuery,
+  listDocumentsQuery,
+  updateDocumentBody,
+  uploadDocumentBody,
+  uploadVersionBody,
+} from './documents.validation';
 
 const r = createModuleRouter('/documents', 'Documents');
 
@@ -16,6 +24,16 @@ r.post(
   },
   c.upload,
 );
+// Registered before '/:id' so "deleted" is never parsed as a document id.
+r.get(
+  '/deleted',
+  {
+    summary: 'Recently deleted documents you could see (restorable within DOCUMENT_RESTORE_WINDOW_DAYS)',
+    permission: ['documents:read', 'documents:delete'],
+    query: listDeletedDocumentsQuery,
+  },
+  c.listDeleted,
+);
 r.get('/:id', { summary: 'Document metadata (+ access log for uploader / auditors)', permission: 'documents:read', params: documentIdParams }, c.get);
 r.get(
   '/:id/download',
@@ -26,6 +44,38 @@ r.get(
     before: [downloadRateLimit],
   },
   c.download,
+);
+r.get('/:id/versions', { summary: 'Version history, newest first', permission: 'documents:read', params: documentIdParams }, c.listVersions);
+r.post(
+  '/:id/versions',
+  {
+    summary: 'Upload a new version (multipart, field "file"; same size, type & signature checks as upload)',
+    permission: ['documents:read', 'documents:write'],
+    upload: true,
+    params: documentIdParams,
+    body: uploadVersionBody,
+  },
+  c.uploadVersion,
+);
+r.get(
+  '/:id/versions/:versionId/download',
+  {
+    summary: 'Download one specific version (authorized, access-logged, attachment only)',
+    permission: ['documents:read', 'documents:download'],
+    params: documentVersionParams,
+    before: [downloadRateLimit],
+  },
+  c.downloadVersion,
+);
+r.post(
+  '/:id/restore',
+  {
+    summary: 'Restore a soft-deleted document within the restore window (422 once it has passed)',
+    permission: ['documents:read', 'documents:delete'],
+    params: documentIdParams,
+    successStatus: 200,
+  },
+  c.restore,
 );
 r.patch('/:id', { summary: 'Edit title, category or visibility', permission: ['documents:read', 'documents:write'], params: documentIdParams, body: updateDocumentBody }, c.update);
 r.delete('/:id', { summary: 'Remove a document (soft delete; file retained)', permission: ['documents:read', 'documents:delete'], params: documentIdParams }, c.remove);

@@ -9,3 +9,12 @@ allowBuilds:
   '@prisma/engines': true
   esbuild: true
   prisma: true
+
+# Supply-chain guards (pnpm 10.16+/11):
+# - a newly published version must be 7 days old before pnpm will resolve it, which gives the
+#   registry time to pull compromised releases;
+# - dependencies may not pull sub-dependencies from git or tarball URLs;
+# - a package that was published with provenance may not later appear without it.
+minimumReleaseAge: 10080
+blockExoticSubdeps: true
+trustPolicy: no-downgrade

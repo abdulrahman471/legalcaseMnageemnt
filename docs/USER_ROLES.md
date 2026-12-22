@@ -2,6 +2,8 @@
 
 **Authorization Rule**: Frontend route/UI hiding is **never** a security boundary. Every permission, organization boundary (`organizationId`), branch boundary (where configured), and object-level restriction (e.g., `CLIENT_PORTAL` or assigned-matter rules) **must be enforced server-side**.
 
+> **Release 1 implementation (verified 2026-12-22):** the enforced permission catalog (36 keys) and the grants of the 12 implemented system roles live in `packages/shared/src/permissions.ts`; they are seeded for every firm and enforced server-side. §3 lists them key by key and is authoritative where it differs from §1–§2, which also describe later releases. Not implemented in Release 1: `SUPER_ADMIN` (platform administration), `CLIENT` (a CRM record, not a login), branch scoping (`BRANCH_MANAGER` currently sees firm-wide data; branch scoping is Release 3), and every key marked *(planned)* in §2. `CLIENT_PORTAL_USER` exists with no permissions until the client portal (Release 3).
+
 ---
 
 ## 1. Complete Role Catalog (14 Roles Across 5 Tiers)
@@ -24,7 +26,7 @@
 | `SENIOR_ADVOCATE` | Senior Advocate / Partner | Lead litigation strategy, approve documents, decide conflict checks, mentor associates | C–K, M, O, R, S | **Permitted**: Full matter access, `documents:approve`, `conflicts:review`, assign lawyers, publish client-visible notes/docs. **Restricted**: Cannot manage org billing settings or delete `AuditLog`. | Firm-wide or assigned matters per org policy within `organizationId`. |
 | `LAWYER` | Advocate / Lawyer | Handle assigned cases, court appearances, hearings, deadlines, drafting, notes | C–K, M, O, R, S | **Permitted**: Create/edit assigned cases, schedule hearings, upload docs, log expenses, manage tasks. **Restricted**: Cannot approve partner-gated docs, manage org roles, or view firm-wide financial reports. | Assigned matters (or firm-visible cases if org permits) within `organizationId`. |
 | `ASSOCIATE` | Associate Lawyer | Assist lead advocates with drafting, research, hearings, deadlines & tasks | C–K, M, R, S | **Permitted**: Draft docs/versions, update case notes/hearings, log tasks/expenses. **Restricted**: Cannot archive cases, approve final docs, or reveal masked PII without permission. | Assigned matters within `organizationId`. |
-| `PARALEGAL` | Paralegal | Case preparation, client intake, filing checklists, hearing diary, draft uploads | C, E–K, M, R | **Permitted**: Create/update intake & client profiles, upload draft docs, update hearing diary, complete tasks. **Restricted**: Cannot delete docs, approve docs, issue invoices, or access audit logs. | Assigned matters / branch within `organizationId`. |
+| `PARALEGAL` | Paralegal | Case preparation, client intake, filing checklists, hearing diary, draft uploads | C, E–K, M, R | **Permitted**: Create/update intake & client profiles, upload draft docs, update hearing diary, complete tasks. **Restricted**: Cannot delete docs, approve docs, issue invoices, or access audit logs. | Assigned matters / branch within `organizationId` (design). **Release 1:** all firm matters (`cases:read_all`). |
 
 ### D. Operations
 | Role Key | Display Name | Responsibilities | Accessible Modules | Permitted / Restricted Actions | Data Visibility & Boundaries |
@@ -46,21 +48,66 @@
 
 | Permission Key | `ORG_OWNER` | `ORG_ADMIN` | `BRANCH_MGR` | `SR_ADVOCATE` | `LAWYER` | `ASSOCIATE` | `PARALEGAL` | `CASE_MANAGER` | `INTAKE` | `ACCOUNTANT` | `STAFF` | `CLIENT_PORTAL` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `org:manage`, `roles:manage` | Yes | Partial | — | — | — | — | — | — | — | — | — | — |
-| `branches:manage` | Yes | Yes | Own | — | — | — | — | — | — | — | — | — |
+| `org:manage`, `roles:manage` | Yes | `org:manage` only | — | — | — | — | — | — | — | — | — | — |
+| `branches:manage` *(planned)* | Yes | Yes | Own | — | — | — | — | — | — | — | — | — |
 | `users:invite`, `users:manage` | Yes | Yes | Branch | — | — | — | — | — | — | — | — | — |
-| `clients:read`, `clients:write` | Yes | Yes | Branch | Yes | Yes | Assigned | Yes | Yes | Triage | Billing | — | Own |
+| `clients:read`, `clients:write` | Yes | Yes | Branch | Yes | Yes | Read | Yes | Yes | Yes | Read | — | Own *(planned)* |
 | `clients:pii_reveal` | Yes | Yes | — | Yes | — | — | — | — | — | — | — | — |
-| `intakes:manage`, `blacklist:manage` | Yes | Yes | Branch | Read | — | — | Yes | Yes | Yes | — | — | — |
-| `conflicts:review` | Yes | Yes | — | Yes | Run | — | Run | — | — | — | — | — |
-| `cases:read_all` / `cases:write` | Yes | Yes | Branch | Yes | Assigned | Assigned | Assist | Assign | — | Metadata | — | Own |
+| `intakes:manage`, `blacklist:manage` *(planned)* | Yes | Yes | Branch | Read | — | — | Yes | Yes | Yes | — | — | — |
+| `conflicts:review` *(planned)* | Yes | Yes | — | Yes | Run | — | Run | — | — | — | — | — |
+| `cases:read_all` / `cases:write` | Yes | Yes | Branch | Yes | Assigned | Assigned | Yes | Yes | — | Metadata (read all, no write) | — | Own *(planned)* |
 | `cases:archive` | Yes | Yes | — | Yes | — | — | — | — | — | — | — | — |
-| `courts:manage`, `hearings:write` | Yes | Yes | Branch | Yes | Yes | Yes | Diary | Yes | — | — | — | Own Read |
-| `deadlines:write`, `deadlines:verify` | Yes | Write | Write | Yes | Yes | Write | Write | Write | — | — | — | — |
-| `documents:write`, `documents:download` | Yes | Yes | Branch | Yes | Yes | Yes | Drafts | — | — | Invoices | — | Shared |
-| `documents:approve` | Yes | — | — | Yes | — | — | — | — | — | — | — | — |
+| `courts:manage`, `hearings:write` | Yes | Yes | Branch | Yes | Yes | `hearings:write` only | `hearings:write` only | Yes | — | — | — | Own Read *(planned)* |
+| `deadlines:write`, `deadlines:verify` *(planned)* | Yes | Write | Write | Yes | Yes | Write | Write | Write | — | — | — | — |
+| `documents:write`, `documents:download` | Yes | Yes | Branch | Yes | Yes | Yes | Yes | — | — | — | — | Shared *(planned)* |
+| `documents:approve` *(planned)* | Yes | — | — | Yes | — | — | — | — | — | — | — | — |
 | `notes:write`, `notes:publish_client` | Yes | Read | Read | Yes | Yes | Internal | Internal | — | — | — | — | — |
 | `tasks:read`, `tasks:write` | Yes | Yes | Branch | Yes | Yes | Yes | Yes | Yes | Own | Own | Own | — |
-| `billing:write`, `payments:record` | Yes | Read | Branch Read | Read | Expense | Expense | Expense | — | — | Yes | — | Own Read |
-| `reports:read`, `exports:run` | Yes | Yes | Branch | Case | Own | — | — | Workload | — | Financial | — | — |
-| `audit:read` | Yes | Limited | — | — | — | — | — | — | — | — | — | — |
+| `billing:write`, `payments:record` *(planned)* | Yes | Read | Branch Read | Read | Expense | Expense | Expense | — | — | Yes | — | Own Read |
+| `reports:read`, `exports:run` *(exports planned)* | Yes | Yes | Branch | Case | Own | `reports:read` | `reports:read` | Workload | — | Financial | — | — |
+| `audit:read` | Yes | Yes | — | — | — | — | — | — | — | — | — | — |
+
+---
+
+## 3. Release 1 Permission Keys (implemented)
+
+Generated from `packages/shared/src/permissions.ts` (2026-12-22). `cases:read` without `cases:read_all` means assigned matters only; `tasks:read` without `tasks:read_all` means own tasks only. Custom roles created by a firm can combine any of these keys.
+
+| Permission key | Held by (system roles) |
+| --- | --- |
+| `org:read` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER`, `INTAKE_STAFF`, `ACCOUNTANT`, `GENERAL_STAFF` |
+| `org:manage` | `ORG_OWNER`, `ORG_ADMIN` |
+| `users:read` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER`, `INTAKE_STAFF`, `ACCOUNTANT` |
+| `users:invite` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER` |
+| `users:manage` | `ORG_OWNER`, `ORG_ADMIN` |
+| `roles:read` | `ORG_OWNER`, `ORG_ADMIN` |
+| `roles:manage` | `ORG_OWNER` only |
+| `clients:read` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER`, `INTAKE_STAFF`, `ACCOUNTANT` |
+| `clients:write` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `PARALEGAL`, `CASE_MANAGER`, `INTAKE_STAFF` |
+| `clients:archive` | `ORG_OWNER`, `ORG_ADMIN`, `SENIOR_ADVOCATE` |
+| `clients:pii_reveal` | `ORG_OWNER`, `ORG_ADMIN`, `SENIOR_ADVOCATE` |
+| `lawyers:read` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER` |
+| `lawyers:manage` | `ORG_OWNER`, `ORG_ADMIN`, `SENIOR_ADVOCATE` |
+| `cases:read` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER`, `ACCOUNTANT` |
+| `cases:read_all` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `PARALEGAL`, `CASE_MANAGER`, `ACCOUNTANT` |
+| `cases:write` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER` |
+| `cases:assign` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `CASE_MANAGER` |
+| `cases:archive` | `ORG_OWNER`, `ORG_ADMIN`, `SENIOR_ADVOCATE` |
+| `courts:read` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER` |
+| `courts:manage` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `CASE_MANAGER` |
+| `hearings:read` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER` |
+| `hearings:write` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER` |
+| `documents:read` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL` |
+| `documents:write` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL` |
+| `documents:download` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL` |
+| `documents:delete` | `ORG_OWNER`, `ORG_ADMIN`, `SENIOR_ADVOCATE` |
+| `documents:read_private` | `ORG_OWNER`, `ORG_ADMIN`, `SENIOR_ADVOCATE` |
+| `documents:publish_client` | `ORG_OWNER`, `SENIOR_ADVOCATE` |
+| `notes:read` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL` |
+| `notes:write` | `ORG_OWNER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL` |
+| `notes:publish_client` | `ORG_OWNER`, `SENIOR_ADVOCATE`, `LAWYER` |
+| `tasks:read` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER`, `INTAKE_STAFF`, `ACCOUNTANT`, `GENERAL_STAFF` |
+| `tasks:read_all` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `CASE_MANAGER` |
+| `tasks:write` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER`, `INTAKE_STAFF`, `ACCOUNTANT`, `GENERAL_STAFF` |
+| `reports:read` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER`, `ACCOUNTANT` |
+| `audit:read` | `ORG_OWNER`, `ORG_ADMIN` |

@@ -46,9 +46,11 @@ LEXFLOW is an India-first, multi-tenant Legal Practice Management SaaS platform.
 
 ### 2.5 Additional Infrastructure
 - **Redis + BullMQ** (`ADR-010`): Deferred to **Release 2** for async hearing/deadline reminders, email retries, and CSV/PDF export jobs. Release 1 runs 100% locally without Redis.
-- **Private Object Storage** (`ADR-009`): Storage adapter supporting `local` private disk (`./uploads`) in dev/MVP and **S3-compatible** private buckets in production.
-- **Email Provider Abstraction**: `EmailAdapter` interface using **Mailpit/Console** in dev and SMTP/transactional API in production (optional).
-- **Logging & Monitoring**: Structured JSON logging via **Pino** (with PII redaction) + `/api/v1/health` + optional **Sentry** (`SENTRY_DSN`).
+- **Private Object Storage** (`ADR-009`): `StorageAdapter` (`backend/src/shared/storage/storage.ts`) with `local` private disk (`./uploads`) in dev/MVP and `s3` for **S3-compatible** private buckets (Cloudflare R2, AWS S3, MinIO; `@aws-sdk/client-s3`) in production. No public or presigned URLs: downloads stream through the API.
+- **Email Provider Abstraction**: `EmailAdapter` interface (`backend/src/shared/email/email.ts`): `console` in dev, `memory` in tests, `smtp` (any server, e.g. Mailpit) and `resend` (Resend over SMTP, implicit TLS) in production.
+- **Integration configuration**: `backend/src/config/integrations.ts` derives `{enabled, provider, missing}` per integration from the validated env (`config/env.ts`, fail-fast); status is logged at startup and exposed to `org:manage` at `GET /organizations/current/integrations` (no hosts/keys).
+- **Upload malware scanning**: optional ClamAV gate (`backend/src/shared/security/malware-scan.ts`, clamd INSTREAM over TCP) before any document or version is stored; fail-closed by default.
+- **Logging & Monitoring**: Structured JSON logging via **Pino** (with PII and integration-secret redaction) + `/api/v1/health` + optional **Sentry** (`SENTRY_DSN` / `VITE_SENTRY_DSN`; 5xx only, shared allow-list scrubber in `@lexflow/shared`).
 - **API Docs, Containers, CI/CD, Testing**: OpenAPI 3.1 spec, Docker Compose (local PG/Redis/Mailpit/MinIO), GitHub Actions CI, **Vitest + Supertest + Playwright** (`ADR-011`, `ADR-012`).
 
 ---
@@ -228,7 +230,7 @@ Every module under `backend/src/modules/<name>/` uses the 6-file split (`routes`
 ### C. Authentication, API, Storage, Jobs & Security Summary
 - **Auth & Sessions**: `bcrypt` (`>=12` rounds) / `argon2id`, 15m JWT access token, 7d rotated refresh token (hashed in `user_sessions` with reuse family revocation), `HttpOnly`+`SameSite=Lax` cookie + Origin/CSRF check when cookie-based, optional TOTP 2FA (R2), unified `users` table for `CLIENT_PORTAL_USER` (R3).
 - **API Conventions**: Versioned under `/api/v1/`, Zod strict validation, uniform `{ success, data, meta }` / `{ success: false, error }` envelopes, server-side pagination/sort allowlists, rate limiting, `Idempotency-Key` header support on payment/invoice creation, and OpenAPI 3.1 generation.
-- **Document Storage**: Zero public URLs. Org-scoped keys (`{orgId}/{caseId}/{docId}/v{n}-{uuid}`), MIME + extension allowlists + configurable `MAX_UPLOAD_MB`, optional ClamAV/malware-scanner adapter hook, backend-proxied streaming (or 60s–300s signed S3 URL) logging `DocumentAccessLog` + `AuditLog`.
+- **Document Storage**: Zero public URLs. Org-scoped keys (`{orgId}/{caseId}/{docId}/v{n}-{uuid}`), MIME + extension allowlists + configurable `MAX_UPLOAD_MB`, optional ClamAV scan before storage (`MALWARE_SCAN=clamav`), backend-proxied streaming (signed S3 URLs are not used) logging `DocumentAccessLog` + `AuditLog`.
 - **Security & Privacy**: Cross-referenced with [SECURITY_ARCHITECTURE.md](SECURITY_ARCHITECTURE.md), [THREAT_MODEL.md](THREAT_MODEL.md), and [DATA_PRIVACY.md](DATA_PRIVACY.md).
 
 ---

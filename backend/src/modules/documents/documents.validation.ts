@@ -36,4 +36,15 @@ export const listDocumentsQuery = paginationQuery(['createdAt', 'title', 'catego
 });
 export type ListDocumentsQuery = z.infer<typeof listDocumentsQuery>;
 
+export const listDeletedDocumentsQuery = paginationQuery(['deletedAt', 'title'], 'deletedAt').extend({
+  q: searchQuery(),
+  caseId: optionalUuid(),
+  clientId: optionalUuid(),
+});
+export type ListDeletedDocumentsQuery = z.infer<typeof listDeletedDocumentsQuery>;
+
+/** A new version carries only the file (field "file"); no other multipart fields are accepted. */
+export const uploadVersionBody = z.object({}).strict();
+
 export const documentIdParams = z.object({ id: uuid() });
+export const documentVersionParams = z.object({ id: uuid(), versionId: uuid() });

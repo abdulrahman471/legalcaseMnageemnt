@@ -1,4 +1,4 @@
-import type { AssignmentRole, CaseCategory, CaseOutcome, CaseStatus, PartyRole, Priority } from '@prisma/client';
+import type { AssignmentRole, CaseCategory, CaseOutcome, CaseStatus, HearingStatus, HearingType, PartyRole, Priority, TaskStatus } from '@prisma/client';
 
 export interface CaseListItemDto {
   id: string;
@@ -49,4 +49,24 @@ export interface CaseRef {
   primaryClientId: string;
   courtId: string | null;
   courtLocationId: string | null;
+}
+
+export type CaseDuplicateField = 'cnrNumber' | 'courtCaseNumber';
+
+export interface CaseDuplicatesDto {
+  /** Matches the caller can open. */
+  matches: { id: string; caseRef: string; title: string; status: CaseStatus; archived: boolean; matched: CaseDuplicateField[] }[];
+  /** Matches in the same firm on matters the caller is not assigned to: counted, never described. */
+  restrictedCount: number;
+}
+
+/** BL-R1-06 closure checklist: what is still open on a matter before it is disposed. */
+export interface CaseClosureCheckDto {
+  /** Open (not DONE) tasks on the matter that the caller may see, earliest due first (max 10). */
+  openTasks: { id: string; title: string; dueDate: Date | null; status: TaskStatus }[];
+  /** All open tasks on the matter (the case detail already exposes this count). */
+  openTaskCount: number;
+  /** SCHEDULED hearings starting now or later, earliest first (max 10). */
+  futureHearings: { id: string; startAt: Date; status: HearingStatus; hearingType: HearingType }[];
+  futureHearingCount: number;
 }

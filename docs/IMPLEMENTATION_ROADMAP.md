@@ -1,10 +1,16 @@
 # Prioritized Implementation Roadmap — LEXFLOW
 
+> **2026-12-22 reconciliation:** The prioritized, dependency-ordered work list now lives in [roadmap/IMPLEMENTATION_BACKLOG.md](roadmap/IMPLEMENTATION_BACKLOG.md).
+> - That backlog maps the Master Product Vision's Phases 0–10 and Releases 1–4 onto the levels below.
+> - Release 4 (production SaaS: subscriptions, metering, webhooks, production gate) is split out of Level 3.
+> - Phase 12's "PII Reveal" and "Audit UI" already exist in Release 1 and need no further work there.
+> - Pulled forward into Release 1 from Level 3 / Phase 13: Playwright E2E specs (`frontend/e2e/`) and the CI workflow (`.github/workflows/ci.yml`) were written 2026-12-22 (CI has not yet run on GitHub), and the first backup-and-restore drill was done 2026-12-22 ([operations/BACKUP_AND_RESTORE_RUNBOOK.md](operations/BACKUP_AND_RESTORE_RUNBOOK.md)). Hosted DR remains a later item.
+
 ## 1. Product Levels & Definition of Done
 
 ### LEVEL 1 — Release 1: Working Legal Management MVP *(Phases 4–8 Core)*
 - **Scope**: Authentication (register, login, logout, email verification, password reset, sessions), organization isolation, RBAC & memberships, clients, lawyers/staff, cases (configurable lifecycle & `CaseParty`), court directory, hearings & calendar (with conflict detection), private document uploads & permissions, tasks/Kanban, notes & timeline, real-DB dashboard, immutable audit logging, search & pagination.
-- **DB**: `organizations`, `organization_members`, `users`, `user_sessions`, `roles`, `permissions`, `role_permissions`, `clients`, `lawyers`, `courts`, `cases`, `case_parties`, `case_lawyers`, `case_notes`, `case_events`, `hearings`, `documents`, `document_versions`, `document_access_logs`, `tasks`, `audit_logs`.
+- **DB**: `organizations`, `organization_memberships`, `users`, `user_sessions`, `roles`, `permissions`, `role_permissions`, `clients`, `lawyer_profiles`, `courts`, `cases`, `case_parties`, `case_lawyers`, `case_notes`, `case_events`, `hearings`, `documents`, `document_versions`, `document_access_logs`, `tasks`, `audit_logs`.
 - **DoD**: Backend starts, migrations run, frontend builds & connects to `/api/v1/`, auth/RBAC/tenant isolation/CRUD Vitest + Supertest suites pass.
 
 ### LEVEL 2 — Release 2: Complete Legal Operations *(Phases 7–11 Core)*

@@ -38,3 +38,15 @@ export interface ClientDetailDto extends ClientDto {
   contacts: ClientContactDto[];
   createdBy: { id: string; fullName: string } | null;
 }
+
+export type ClientDuplicateField = 'name' | 'email' | 'phone' | 'pan';
+
+/** A possible duplicate inside the same firm. Never carries the PAN or other client details. */
+export interface ClientDuplicateDto {
+  id: string;
+  name: string;
+  clientType: ClientType;
+  status: ClientStatus;
+  archived: boolean;
+  matched: ClientDuplicateField[];
+}

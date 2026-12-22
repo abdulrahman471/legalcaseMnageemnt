@@ -1,0 +1,130 @@
+# LEXFLOW continuous integration (BL-CI01).
+#
+# One job, in dependency order, against a throw-away PostgreSQL 17 that is bootstrapped with the SAME
+# least-privilege role script as local development (infra/postgres/init). Everything runs on
+# synthetic data; no secrets are needed: the .env is generated per run with random values.
+name: CI
+
+on:
+  push:
+    branches: [main, develop, 'feat/**', 'feature/**']
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, typecheck, API tests, build, E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0; pnpm version comes from "packageManager" in package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate a per-run .env (random secrets, synthetic data only)
+        run: |
+          cp .env.example .env
+          rand_hex() { node -e "process.stdout.write(require('crypto').randomBytes(48).toString('hex'))"; }
+          sed -i "s|^JWT_ACCESS_SECRET=.*|JWT_ACCESS_SECRET=$(rand_hex)|" .env
+          sed -i "s|^JWT_REFRESH_SECRET=.*|JWT_REFRESH_SECRET=$(rand_hex)|" .env
+          sed -i "s|^PII_ENCRYPTION_KEY=.*|PII_ENCRYPTION_KEY=$(node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64'))")|" .env
+          sed -i "s|^EMAIL_PROVIDER=.*|EMAIL_PROVIDER=console|" .env
+
+      - name: Start PostgreSQL 17 (roles created by infra/postgres/init)
+        run: |
+          docker compose -f infra/docker-compose.yml -p lexflow up -d postgres
+          for i in $(seq 1 60); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' lexflow-postgres)" = healthy ] && break
+            sleep 2
+          done
+          docker exec lexflow-postgres psql -U lexflow -d lexflow_db -Atc "SELECT rolname FROM pg_roles WHERE rolname LIKE 'lexflow_%' ORDER BY 1"
+
+      - name: Build shared package and Prisma client
+        run: |
+          pnpm build:shared
+          pnpm --filter @lexflow/backend db:generate
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm -r typecheck
+
+      - name: API integration tests (auth, tenant isolation, RBAC, RLS, security hardening)
+        run: pnpm --filter @lexflow/backend test
+
+      - name: Frontend production build
+        run: pnpm --filter @lexflow/frontend build
+
+      - name: Prepare E2E database (migrate + synthetic demo seed)
+        run: |
+          pnpm --filter @lexflow/backend db:deploy
+          pnpm --filter @lexflow/backend db:seed
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @lexflow/frontend exec playwright install --with-deps chromium
+
+      - name: End-to-end tests (smoke, permissions, two-firm isolation, lifecycle)
+        run: pnpm test:e2e
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report
+          path: frontend/playwright-report
+          retention-days: 7
+
+      # REPORT-ONLY for now. On 2026-12-22 it lists two HIGH advisories, both inside the Prisma CLI's
+      # config loader (effect GHSA-7589-6fvf-x4pw, deepmerge-ts GHSA-ggr8-5vv4-36mx), which no request
+      # input reaches. Tracked as SEC-GAP-11 in docs/security/SECURITY_AND_PRIVACY_REQUIREMENTS.md.
+      # Make this step blocking once a Prisma release ships the patched versions.
+      # Actions are pinned to full commit SHAs (tags can be re-pointed); Dependabot proposes updates.
+      - name: Dependency audit (production dependencies, report only — see SEC-GAP-11)
+        continue-on-error: true
+        run: pnpm audit --prod --audit-level high
+
+  security:
+    name: Secret, vulnerability and static analysis scans
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # Blocking: any committed secret, or any CRITICAL vulnerability. HIGH is reported (SEC-GAP-11).
+      - name: Trivy (secrets + vulnerabilities + misconfiguration)
+        run: >
+          docker run --rm -v "$PWD:/src:ro" aquasec/trivy:0.58.1 fs --quiet
+          --scanners vuln,secret,misconfig --severity CRITICAL --exit-code 1 /src
+      - name: Trivy HIGH findings (report only — see SEC-GAP-11)
+        continue-on-error: true
+        run: >
+          docker run --rm -v "$PWD:/src:ro" aquasec/trivy:0.58.1 fs --quiet
+          --scanners vuln --severity HIGH --exit-code 1 /src
+
+      # REPORT-ONLY until the baseline is triaged: on 2026-12-22 the remaining findings were false
+      # positives (anchored character-class regexes flagged as ReDoS, the synthetic seed password) and
+      # supply-chain hardening already applied. The one real issue (GCM tag length) was fixed.
+      - name: Semgrep (OSS rules, metrics off)
+        continue-on-error: true
+        run: >
+          docker run --rm -v "$PWD:/src:ro" -w /src semgrep/semgrep:1.99.0 semgrep scan
+          --config p/default --config p/typescript --config p/nodejsscan --metrics=off
+          --exclude node_modules --exclude dist --exclude "*.test.ts" --exclude e2e --error

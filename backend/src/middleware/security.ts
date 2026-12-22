@@ -59,5 +59,16 @@ export const authRateLimit = limiter(config.RATE_LIMIT_AUTH_MAX, 15 * 60 * 1000)
 export const apiRateLimit = limiter(config.RATE_LIMIT_API_MAX, 60 * 1000);
 /** Document downloads (bulk exfiltration guard). */
 export const downloadRateLimit = limiter(120, 60 * 1000);
+/**
+ * BL-SEC03. Limits are per client IP, so they are sized for a whole office behind one NAT address.
+ * Refresh: silent token rotation from many open tabs.
+ */
+export const refreshRateLimit = limiter(300, 15 * 60 * 1000);
+/** Full-PAN reveal (audited too): a burst of reveals is a scraping signal, not normal work. */
+export const piiRevealRateLimit = limiter(60, 15 * 60 * 1000);
+/** Whole-firm export: heavy and the most sensitive download there is. */
+export const exportRateLimit = limiter(10, 60 * 60 * 1000);
+/** AI drafts: each one costs money and sends matter data to a provider. */
+export const aiDraftRateLimit = limiter(30, 60 * 60 * 1000);
 
 export const createLimiter = limiter;

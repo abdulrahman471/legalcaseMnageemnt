@@ -41,7 +41,7 @@ describe('case lifecycle', () => {
     expect(h.status).toBe(201);
     expect((await as(owner).post(`/cases/${c.id}/archive`)).status).toBe(422); // only CLOSED cases archive
     expect((await as(owner).post(`/cases/${c.id}/status`, { status: 'CLOSED' })).status).toBeGreaterThanOrEqual(400);
-    const closed = await as(owner).post(`/cases/${c.id}/status`, { status: 'CLOSED', outcome: 'SETTLED' });
+    const closed = await as(owner).post(`/cases/${c.id}/status`, { status: 'CLOSED', outcome: 'SETTLED', cancelFutureHearings: true });
     expect(closed.status).toBe(200);
     expect((await as(owner).get(`/hearings/${h.body.data.hearing.id}`)).body.data.status).toBe('CANCELLED');
     expect((await as(owner).post('/hearings', { caseId: c.id, startAt: inDays(6), hearingType: 'MENTION' })).status).toBe(422);

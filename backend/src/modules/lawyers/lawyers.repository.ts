@@ -113,6 +113,88 @@ export const lawyersRepository = {
       take: 10,
     }),
 
+  // ---- handover (BL-R1-07). Same definitions as the workload above: active assignments on
+  // non-archived matters, SCHEDULED future hearings, tasks not DONE.
+  handoverCaseWhere: (scope: TenantScope, lawyerId: string): Prisma.CaseLawyerWhereInput => ({
+    organizationId: scope.organizationId,
+    lawyerId,
+    unassignedAt: null,
+    case: { archivedAt: null },
+  }),
+  handoverHearingWhere: (scope: TenantScope, lawyerId: string, now: Date): Prisma.HearingWhereInput => ({
+    organizationId: scope.organizationId,
+    assignedLawyerId: lawyerId,
+    status: 'SCHEDULED',
+    deletedAt: null,
+    startAt: { gte: now },
+  }),
+  handoverTaskWhere: (scope: TenantScope, userId: string): Prisma.TaskWhereInput => ({
+    organizationId: scope.organizationId,
+    assigneeId: userId,
+    status: { not: 'DONE' },
+    deletedAt: null,
+  }),
+
+  handoverAssignments: (scope: TenantScope, where: Prisma.CaseLawyerWhereInput, take?: number) =>
+    scope.db.caseLawyer.findMany({
+      where,
+      include: { case: { select: { id: true, caseRef: true, title: true } } },
+      orderBy: { assignedAt: 'asc' },
+      take,
+    }),
+  countAssignments: (scope: TenantScope, where: Prisma.CaseLawyerWhereInput) => scope.db.caseLawyer.count({ where }),
+
+  handoverHearings: (scope: TenantScope, where: Prisma.HearingWhereInput, take?: number) =>
+    scope.db.hearing.findMany({
+      where,
+      select: { id: true, startAt: true, endAt: true, hearingType: true, case: { select: { id: true, caseRef: true, title: true } } },
+      orderBy: { startAt: 'asc' },
+      take,
+    }),
+  countHearings: (scope: TenantScope, where: Prisma.HearingWhereInput) => scope.db.hearing.count({ where }),
+
+  handoverTasks: (scope: TenantScope, where: Prisma.TaskWhereInput, take?: number) =>
+    scope.db.task.findMany({
+      where,
+      select: { id: true, title: true, status: true, dueDate: true, case: { select: { id: true, caseRef: true } } },
+      orderBy: [{ dueDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
+      take,
+    }),
+  countTasks: (scope: TenantScope, where: Prisma.TaskWhereInput) => scope.db.task.count({ where }),
+
+  /** Active assignments of one advocate on the given matters (to avoid duplicate assignments). */
+  activeAssignmentsOn: (scope: TenantScope, lawyerId: string, caseIds: string[]) =>
+    scope.db.caseLawyer.findMany({ where: { organizationId: scope.organizationId, lawyerId, caseId: { in: caseIds }, unassignedAt: null } }),
+  createAssignment: (scope: TenantScope, data: Omit<Prisma.CaseLawyerUncheckedCreateInput, 'organizationId'>) =>
+    scope.db.caseLawyer.create({ data: { ...data, organizationId: scope.organizationId } }),
+  updateAssignment: (scope: TenantScope, id: string, data: Prisma.CaseLawyerUncheckedUpdateInput) =>
+    scope.db.caseLawyer.update({ where: { id, organizationId: scope.organizationId }, data }),
+
+  setHearingLawyer: (scope: TenantScope, id: string, lawyerId: string) =>
+    scope.db.hearing.update({ where: { id, organizationId: scope.organizationId }, data: { assignedLawyerId: lawyerId } }),
+  participantsOf: (scope: TenantScope, hearingId: string, userIds: string[]) =>
+    scope.db.hearingParticipant.findMany({ where: { organizationId: scope.organizationId, hearingId, userId: { in: userIds } } }),
+  updateParticipantUser: (scope: TenantScope, id: string, userId: string) =>
+    scope.db.hearingParticipant.update({ where: { id, organizationId: scope.organizationId }, data: { userId } }),
+  deleteParticipant: (scope: TenantScope, id: string) => scope.db.hearingParticipant.delete({ where: { id, organizationId: scope.organizationId } }),
+  /** Other SCHEDULED hearings of an advocate overlapping [startAt, endAt). */
+  overlappingHearing: (scope: TenantScope, lawyerId: string, startAt: Date, endAt: Date, excludeIds: string[]) =>
+    scope.db.hearing.findFirst({
+      where: {
+        organizationId: scope.organizationId,
+        assignedLawyerId: lawyerId,
+        status: 'SCHEDULED',
+        deletedAt: null,
+        id: { notIn: excludeIds },
+        startAt: { lt: endAt },
+        endAt: { gt: startAt },
+      },
+      select: { id: true },
+    }),
+
+  setTaskAssignee: (scope: TenantScope, id: string, userId: string) =>
+    scope.db.task.update({ where: { id, organizationId: scope.organizationId }, data: { assigneeId: userId } }),
+
   // ---- staff
   listStaff: (scope: TenantScope, includeInactive: boolean) =>
     scope.db.staffProfile.findMany({

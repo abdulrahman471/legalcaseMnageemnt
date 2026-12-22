@@ -9,6 +9,7 @@ import type {
   changeStageBody,
   changeStatusBody,
   createCaseBody,
+  duplicateCheckBody,
   eventsQuery,
   listCasesQuery,
   partyBody,
@@ -27,12 +28,14 @@ export const casesController = {
     sendOk(res, r.items, r.meta);
   }) satisfies H<undefined, typeof listCasesQuery>,
   get: (async ({ params }, req, res) => sendOk(res, await s.get(actorOf(req), params.id))) satisfies H<undefined, undefined, Id>,
+  duplicateCheck: (async ({ body }, req, res) => sendOk(res, await s.duplicateCheck(actorOf(req), body))) satisfies H<typeof duplicateCheckBody>,
   create: (async ({ body }, req, res) => sendCreated(res, await s.create(actorOf(req), body))) satisfies H<typeof createCaseBody>,
   update: (async ({ params, body }, req, res) => sendOk(res, await s.update(actorOf(req), params.id, body))) satisfies H<
     typeof updateCaseBody,
     undefined,
     Id
   >,
+  closureCheck: (async ({ params }, req, res) => sendOk(res, await s.closureCheck(actorOf(req), params.id))) satisfies H<undefined, undefined, Id>,
   changeStatus: (async ({ params, body }, req, res) => sendOk(res, await s.changeStatus(actorOf(req), params.id, body))) satisfies H<
     typeof changeStatusBody,
     undefined,

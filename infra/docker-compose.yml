@@ -18,6 +18,7 @@ services:
       MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:-lexflow_migrator_dev_password}
       APP_DB_USER: ${APP_DB_USER:-lexflow_app}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-lexflow_app_dev_password}
+      SYSTEM_DB_PASSWORD: ${SYSTEM_DB_PASSWORD:-lexflow_system_dev_password}
       POSTGRES_TEST_DB: ${POSTGRES_TEST_DB:-lexflow_test}
       POSTGRES_SHADOW_DB: ${POSTGRES_SHADOW_DB:-lexflow_shadow}
     ports:
@@ -58,24 +59,25 @@ services:
       - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
 
   minio:
-    image: minio/minio:latest
+    # Local S3-compatible storage for testing STORAGE_PROVIDER=s3 (never production). The official
+    # minio/minio image is no longer published to Docker Hub; Chainguard's free build is used instead.
+    # It is distroless (no shell, no mc), so there is no container healthcheck: probe
+    # http://127.0.0.1:9000/minio/health/live from the host. It runs as root only because its
+    # non-root user cannot write to a fresh named volume; the ports are bound to 127.0.0.1.
+    image: cgr.dev/chainguard/minio:latest
     container_name: lexflow-minio
     profiles: ["optional-tools"]
     restart: unless-stopped
+    user: "0:0"
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${OBJECT_STORAGE_ACCESS_KEY:-lexflowminio}
-      MINIO_ROOT_PASSWORD: ${OBJECT_STORAGE_SECRET_KEY:-lexflowminio123}
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-lexflowminio}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-lexflowminio123}
     ports:
       - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
       - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - lexflow_minio_data:/data
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
 
 volumes:
   lexflow_pg_data:

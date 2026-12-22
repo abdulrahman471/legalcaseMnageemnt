@@ -114,6 +114,16 @@ export const hearingsRepository = {
         })
       ).map((c) => c.id),
     ),
+  /** BL-R1-03: open tasks on a case due on or before `dueBy`, limited to those the member may see. */
+  openTasksDueBy: (scope: TenantScope, caseId: string, dueBy: Date, access: Prisma.TaskWhereInput, take: number) =>
+    scope.db.task.findMany({
+      where: {
+        AND: [{ organizationId: scope.organizationId, caseId, deletedAt: null, status: { not: 'DONE' }, dueDate: { not: null, lte: dueBy } }, access],
+      },
+      select: { id: true, title: true, dueDate: true, status: true, assignee: { select: { id: true, fullName: true } } },
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+      take,
+    }),
   findCaseParty: (scope: TenantScope, caseId: string, partyId: string) =>
     scope.db.caseParty.findFirst({ where: { id: partyId, caseId, organizationId: scope.organizationId }, select: { id: true } }),
 };

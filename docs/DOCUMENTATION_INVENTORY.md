@@ -1,6 +1,6 @@
 # Documentation Inventory — LEXFLOW
 
-**Audit Timestamp**: 2026-12-17  
+**Audit Timestamp**: 2026-12-22  
 **Project Repository**: `https://github.com/abdulrahman471/legalcaseMnageemnt`
 
 ---
@@ -19,7 +19,7 @@
 | User Roles | `docs/USER_ROLES.md` | — | Updated in Gate 2 | 14 roles across 5 tiers & granular RBAC permission matrix |
 | Product Sitemap | `docs/PRODUCT_SITEMAP.md` | — | Updated in Gate 2 | 18 frontend areas, routes, role gating, loading/empty/error states |
 | Architecture | `docs/ARCHITECTURE.md` | — | Updated in Stage 1 | Modular monolith, stack evaluation, 8 Mermaid diagrams, 12 `Proposed` ADRs, cross-check |
-| Database Schema | `docs/DATABASE_SCHEMA.md` | — | Finalized in Stage 1 | 50+ normalized PostgreSQL entities, composite tenant FKs, triggers, ER diagram, Prisma strategy |
+| Database Schema | `docs/DATABASE_SCHEMA.md` | — | Finalized in Stage 1 | 54 PostgreSQL entities designed (33 implemented in Release 1 — `backend/prisma/schema.prisma`), composite tenant FKs, triggers, ER diagram, Prisma strategy |
 | API Blueprint | `docs/API_BLUEPRINT.md` | — | Finalized in Stage 1 | `/api/v1/` endpoint inventory, envelopes, pagination, idempotency, Client Portal isolation |
 | API Credential Register | `docs/API_CREDENTIAL_REGISTER.md` | 4,675 | 2026-12-17 21:17 | External integration credentials, limits, local alternatives, failure handling |
 | Environment Setup | `docs/ENVIRONMENT_SETUP.md` | — | Finalized in Stage 1 | Node v24, pnpm workspaces, PG/Prisma/Docker setup, local storage, Redis R2, troubleshooting |
@@ -27,16 +27,25 @@
 | Threat Model | `docs/THREAT_MODEL.md` | — | Finalized in Stage 1 | 12 structured threats (`THR-01`–`THR-12`) with risk, mitigations & verification tests |
 | Data Privacy | `docs/DATA_PRIVACY.md` | — | Finalized in Stage 1 | Data categories, retention, legal holds, AI restrictions & compliance disclaimer |
 | Test Strategy | `docs/TEST_STRATEGY.md` | — | Finalized in Stage 1 | 14 test categories with negative authorization tests & measurable acceptance criteria |
-| Test Report | `docs/TEST_REPORT.md` | 1,575 | 2026-12-17 21:13 | Baseline verification log (no runtime tests run yet) |
+| Test Report | `docs/TEST_REPORT.md` | — | 2026-12-22 | Refreshed 2026-12-22: Release 1 results (backend 79/79, Playwright E2E 8/8); replaces the 2026-12-17 baseline |
 | Implementation Roadmap | `docs/IMPLEMENTATION_ROADMAP.md` | 3,504 | 2026-12-17 21:17 | Levels 1–4 & Phases 0–14 execution plan |
+| LegalTech Repository Research | `docs/research/LEGALTECH_REPOSITORY_RESEARCH.md` | — | 2026-12-22 | 13 repositories: matrix, licences, security findings, ideas-only adoption (extends Reference Analysis) |
+| Indian Legal Source Register | `docs/research/INDIAN_LEGAL_SOURCE_REGISTER.md` | — | 2026-12-22 | Official eCourts/NJDG/SCR sources, CNR structure, DPDP 2023/2025 timeline, BSA s.63, product rules, unverified items |
+| Real-World Workflows | `docs/product/REAL_WORLD_WORKFLOWS.md` | — | 2026-12-22 | Workflows A–N mapped to API, DB, permissions, audit, gaps |
+| Scenario Catalog | `docs/product/SCENARIO_CATALOG.md` | — | 2026-12-22 | 36 normal/edge/failure scenarios with evidence-based status |
+| FAQ | `docs/product/FAQ.md` | — | 2026-12-22 | Advocates, admins, staff, clients, support — current behaviour only; planned items labelled |
+| Security & Privacy Requirements | `docs/security/SECURITY_AND_PRIVACY_REQUIREMENTS.md` | — | 2026-12-22 | Verified controls C-01…C-18, gaps SEC-GAP-01…10, DPDP mapping, incident minimum, release gates |
+| Release 1 Acceptance Criteria | `docs/testing/RELEASE_1_ACCEPTANCE_CRITERIA.md` | — | 2026-12-22 | Definition of done, per-module criteria with dated evidence, exit checklist |
+| Implementation Backlog | `docs/roadmap/IMPLEMENTATION_BACKLOG.md` | — | 2026-12-22 | **Authoritative prioritized backlog**; Master phases 0–10 ↔ Releases 1–4 crosswalk; 54 designed vs 33 built entities |
+| Backup & Restore Runbook | `docs/operations/BACKUP_AND_RESTORE_RUNBOOK.md` | — | 2026-12-22 | PostgreSQL + document-vault backup, restore drill (`scripts/db-restore-drill.sh`), drill log (BL-OPS-01) |
+| OpenAPI document | `docs/api/openapi.json` | — | 2026-12-22 | Generated from route definitions (`export-openapi`); current: 112 operations / 84 paths, matches the code |
 
 ---
 
 ## 2. Missing / Pending Artifacts (Scheduled for Later Phases)
 
-- **`docs/openapi.yaml`** (or generated Swagger spec): Pending Phase 5+ when Express routes and Zod schemas are implemented.
-- **`infra/backup-restore-runbook.md`**: Pending Phase 13 (Disaster Recovery & Deployment).
-- **`.github/workflows/ci.yml`**: Pending Phase 4/13 once `package.json` workspaces exist.
+- **Backup & restore runbook**: written as `docs/operations/BACKUP_AND_RESTORE_RUNBOOK.md` (2026-12-22). Hosted production backup / PITR remains BL-R4-06.
+- **`.github/workflows/ci.yml`**: workflow exists (written 2026-12-22) but has not yet run on GitHub.
 
 ---
 

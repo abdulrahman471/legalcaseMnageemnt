@@ -6,7 +6,8 @@ import { auditRepository } from './audit.repository';
 import type { AuditEntry } from './audit.types';
 import type { ListAuditLogsQuery } from './audit.validation';
 
-const SECRET_KEY = /password|token|hash|secret|otp/i;
+/** Keys dropped from audit snapshots: credentials, tokens, hashes and integration keys (API keys, DSNs, access keys). */
+const SECRET_KEY = /password|token|hash|secret|otp|cipher|api_?key|access_?key|dsn|credential|private_?key/i;
 
 /**
  * Produces a JSON-safe, secret-free snapshot for before/after diffs: drops credential-like keys,

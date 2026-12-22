@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
-import { config } from '../../config/env';
+import type SMTPTransport from 'nodemailer/lib/smtp-transport';
+import { config, type AppConfig } from '../../config/env';
 import { logger } from '../../config/logger';
 
 export interface EmailMessage {
@@ -9,11 +10,15 @@ export interface EmailMessage {
 }
 
 export interface EmailAdapter {
+  readonly provider: string;
   send(message: EmailMessage): Promise<void>;
+  /** Cheap connectivity/auth check for health reporting; undefined when the adapter sends nothing. */
+  verify?(): Promise<boolean>;
 }
 
 /** Development: prints the message (including action links) to the API log. Never used in production. */
 class ConsoleEmailAdapter implements EmailAdapter {
+  readonly provider = 'console';
   async send(message: EmailMessage): Promise<void> {
     logger.info({ email: { to: message.to, subject: message.subject } }, `\n----- EMAIL (dev console) -----\n${message.text}\n-------------------------------`);
   }
@@ -21,6 +26,7 @@ class ConsoleEmailAdapter implements EmailAdapter {
 
 /** Tests: keeps messages in memory so suites can read verification/reset/invite links. */
 export class MemoryEmailAdapter implements EmailAdapter {
+  readonly provider = 'memory';
   readonly outbox: EmailMessage[] = [];
   async send(message: EmailMessage): Promise<void> {
     this.outbox.push(message);
@@ -30,23 +36,65 @@ export class MemoryEmailAdapter implements EmailAdapter {
   }
 }
 
+/** Resend's SMTP relay (https://resend.com/docs/send-with-smtp, checked 2026-12-22). */
+export const RESEND_SMTP = { host: 'smtp.resend.com', port: 465, user: 'resend' } as const;
+
+type MailSettings = Pick<
+  AppConfig,
+  'EMAIL_PROVIDER' | 'EMAIL_HOST' | 'EMAIL_PORT' | 'EMAIL_USER' | 'EMAIL_PASSWORD' | 'RESEND_API_KEY' | 'NODE_ENV'
+>;
+
+/**
+ * Transport options for the SMTP-based providers. `resend` is SMTP with fixed host/port/user and the
+ * API key as password, over implicit TLS. Pure function: unit-tested without sending mail.
+ */
+export function smtpTransportOptions(c: MailSettings): SMTPTransport.Options {
+  if (c.EMAIL_PROVIDER === 'resend') {
+    if (!c.RESEND_API_KEY) throw new Error('EMAIL_PROVIDER=resend requires RESEND_API_KEY');
+    return {
+      host: RESEND_SMTP.host,
+      port: RESEND_SMTP.port,
+      secure: true,
+      requireTLS: true,
+      auth: { user: RESEND_SMTP.user, pass: c.RESEND_API_KEY },
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+    };
+  }
+  if (!c.EMAIL_HOST) throw new Error('EMAIL_PROVIDER=smtp requires EMAIL_HOST');
+  const port = c.EMAIL_PORT ?? 587;
+  return {
+    host: c.EMAIL_HOST,
+    port,
+    // Implicit TLS ports (465, and 2465 used by e.g. Resend); other ports upgrade with STARTTLS.
+    secure: [465, 2465].includes(port),
+    // Never fall back to plaintext in production (local Mailpit has no TLS, so only enforced there).
+    requireTLS: c.NODE_ENV === 'production',
+    auth: c.EMAIL_USER ? { user: c.EMAIL_USER, pass: c.EMAIL_PASSWORD } : undefined,
+  };
+}
+
 class SmtpEmailAdapter implements EmailAdapter {
-  private readonly transport = nodemailer.createTransport({
-    host: config.EMAIL_HOST,
-    port: config.EMAIL_PORT ?? 587,
-    secure: (config.EMAIL_PORT ?? 587) === 465,
-    auth: config.EMAIL_USER ? { user: config.EMAIL_USER, pass: config.EMAIL_PASSWORD } : undefined,
-  });
+  private readonly transport: ReturnType<typeof nodemailer.createTransport>;
+  constructor(
+    readonly provider: 'smtp' | 'resend',
+    options: SMTPTransport.Options,
+  ) {
+    this.transport = nodemailer.createTransport(options);
+  }
   async send(message: EmailMessage): Promise<void> {
     await this.transport.sendMail({ from: config.EMAIL_FROM, ...message });
+  }
+  /** Opens a connection and authenticates (no message is sent). */
+  async verify(): Promise<boolean> {
+    return this.transport.verify();
   }
 }
 
 function createAdapter(): EmailAdapter {
   if (config.EMAIL_PROVIDER === 'memory') return new MemoryEmailAdapter();
-  if (config.EMAIL_PROVIDER === 'smtp') {
-    if (!config.EMAIL_HOST) throw new Error('EMAIL_PROVIDER=smtp requires EMAIL_HOST');
-    return new SmtpEmailAdapter();
+  if (config.EMAIL_PROVIDER === 'smtp' || config.EMAIL_PROVIDER === 'resend') {
+    return new SmtpEmailAdapter(config.EMAIL_PROVIDER, smtpTransportOptions(config));
   }
   if (config.isProduction) throw new Error('EMAIL_PROVIDER=console is not allowed in production');
   return new ConsoleEmailAdapter();

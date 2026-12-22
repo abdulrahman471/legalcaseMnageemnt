@@ -1,0 +1,18 @@
+# Keep build contexts small and free of secrets.
+**/node_modules
+**/dist
+**/coverage
+**/.vite
+.git
+.github
+.claude
+.env
+.env.*
+!.env.example
+**/*.pem
+**/*.key
+backend/uploads
+frontend/playwright-report
+frontend/test-results
+docs
+*.log

@@ -7,6 +7,7 @@ import {
   changeStageBody,
   changeStatusBody,
   createCaseBody,
+  duplicateCheckBody,
   eventsQuery,
   listCasesQuery,
   partyBody,
@@ -20,9 +21,11 @@ const r = createModuleRouter('/cases', 'Cases');
 
 r.get('/', { summary: 'List cases (search, filter, sort, paginate; assigned-only unless cases:read_all)', permission: 'cases:read', query: listCasesQuery }, c.list);
 r.post('/', { summary: 'Register a case with parties and lead advocate', permission: 'cases:write', body: createCaseBody }, c.create);
+r.post('/duplicate-check', { summary: 'Soft duplicate warning: same CNR or court case number in this firm', permission: 'cases:write', body: duplicateCheckBody, successStatus: 200 }, c.duplicateCheck);
 r.get('/:id', { summary: 'Case workspace detail', permission: 'cases:read', params: idParams }, c.get);
 r.patch('/:id', { summary: 'Update case details', permission: 'cases:write', params: idParams, body: updateCaseBody }, c.update);
-r.post('/:id/status', { summary: 'Transition status (closing requires an outcome)', permission: 'cases:write', params: idParams, body: changeStatusBody, successStatus: 200 }, c.changeStatus);
+r.get('/:id/closure-check', { summary: 'Closure checklist: open tasks and future hearings before disposal', permission: 'cases:read', params: idParams }, c.closureCheck);
+r.post('/:id/status', { summary: 'Transition status (closing requires an outcome; optional disposal date and future-hearing cancellation)', permission: 'cases:write', params: idParams, body: changeStatusBody, successStatus: 200 }, c.changeStatus);
 r.post('/:id/stage', { summary: 'Move to a lifecycle stage', permission: 'cases:write', params: idParams, body: changeStageBody, successStatus: 200 }, c.changeStage);
 r.post('/:id/archive', { summary: 'Archive a closed case', permission: 'cases:archive', params: idParams, successStatus: 200 }, c.archive);
 r.post('/:id/restore', { summary: 'Restore an archived case', permission: 'cases:archive', params: idParams, successStatus: 200 }, c.restore);

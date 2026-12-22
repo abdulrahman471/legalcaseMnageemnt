@@ -9,6 +9,7 @@ import { errorHandler, notFoundHandler } from './middleware/error-handler';
 import { apiRateLimit, requestId } from './middleware/security';
 import { prisma } from './shared/db/prisma';
 import { buildOpenApiDocument } from './shared/http/openapi';
+import { aiRouter } from './modules/ai/ai.routes';
 import { auditRouter } from './modules/audit/audit.routes';
 import { authRouter } from './modules/auth/auth.routes';
 import { casesRouter } from './modules/cases/cases.routes';
@@ -17,6 +18,7 @@ import { courtsRouter } from './modules/courts/courts.routes';
 import { dashboardRouter } from './modules/dashboard/dashboard.routes';
 import { documentsRouter } from './modules/documents/documents.routes';
 import { hearingsRouter } from './modules/hearings/hearings.routes';
+import { insightsRouter } from './modules/insights/insights.routes';
 import { lawyersRouter } from './modules/lawyers/lawyers.routes';
 import { caseNotesRouter, notesRouter } from './modules/notes/notes.routes';
 import { notificationsRouter } from './modules/notifications/notifications.routes';
@@ -35,7 +37,12 @@ export function createApp(): Express {
     pinoHttp({
       logger,
       genReqId: (req) => (req as express.Request).requestId,
-      customLogLevel: (_req, res, err) => (err || res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info'),
+      customLogLevel: (_req, res, err) =>
+        (err || res.statusCode >= 500) && !(res as express.Response).locals?.expectedError
+          ? 'error'
+          : res.statusCode >= 400
+            ? 'warn'
+            : 'info',
       serializers: {
         req: (req: { method: string; url: string; id: string }) => ({ method: req.method, url: req.url, id: req.id }),
         res: (res: { statusCode: number }) => ({ statusCode: res.statusCode }),
@@ -92,6 +99,8 @@ export function createApp(): Express {
   api.use('/tasks', tasksRouter);
   api.use('/notifications', notificationsRouter);
   api.use('/audit-logs', auditRouter);
+  api.use('/ai', aiRouter);
+  api.use('/insights', insightsRouter);
   api.use('/', dashboardRouter);
 
   app.use('/api/v1', api);

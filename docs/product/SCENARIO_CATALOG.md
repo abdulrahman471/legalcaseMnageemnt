@@ -1,0 +1,56 @@
+# Scenario Catalogue — LEXFLOW
+
+> **Audience:** QA, engineers and the product owner. **Status date:** 2026-12-22.
+> Each scenario is a candidate acceptance test. **Status** is evidence-based:
+> - **Covered** — an automated test asserts it (file › test name). Backend suite 79/79 and Playwright E2E 8/8 passing on 2026-12-22 (E2E against a synthetic scratch database).
+> - **Code, untested** — the behaviour is implemented (file cited) but no test asserts it yet.
+> - **Gap** — not implemented; backlog item in [IMPLEMENTATION_BACKLOG.md](../roadmap/IMPLEMENTATION_BACKLOG.md).
+>
+> Types: **N** normal · **E** edge · **F** failure / abuse.
+
+| ID | Type | Scenario | Expected behaviour | Status / evidence |
+| --- | --- | --- | --- | --- |
+| S-01 | N | A client has several matters | Client page lists exactly that client's matters the user may access; no other client's matters appear. | Code, untested (UI). API filter `GET /cases?clientId=` — add API + E2E test (no backlog item yet). |
+| S-02 | E | Two clients with the same or similar names in one firm | Both can exist (no unique name constraint); a conflict/duplicate warning is shown before saving. | **Gap** — no duplicate/conflict check (BL-R2-01, `GAP-01`). |
+| S-03 | F | Two firms have clients with identical names | Each firm sees only its own; search, counts and dashboards never mix them. | Covered — `tenant-isolation.test.ts` › never lists, searches or counts Firm A data. |
+| S-04 | N | Matter registered before a CNR is issued | Case is created without CNR; CNR added later via edit; search finds it afterwards. | Code, untested end-to-end — CNR optional in `cases.validation.ts`; add test (no backlog item yet). |
+| S-05 | E | CNR pasted with spaces/dashes or lower case (`dlct01-001234-2024`) | Normalised to `DLCT010012342024` and accepted; malformed CNR rejected with a field error. | Covered — `cases-hearings.test.ts` › validates Indian identifiers (CNR) and the filing date. |
+| S-06 | F | Filing date in the future | 400 with field error on `filingDate`. | Covered — same test as S-05. |
+| S-07 | N | Hearing adjourned | Original hearing kept as ADJOURNED with reason; follow-up created and linked; matter's next date updated. | Covered — `cases-hearings.test.ts` › adjournment requires a reason and next date… |
+| S-08 | E | Hearing date changed (rescheduled) | Hearing updated; conflicts re-checked; appearing advocate notified (`HEARING_RESCHEDULED`); calendar reflects the new date. | Code, untested — `hearings.service.ts` update; add test (no backlog item yet). |
+| S-09 | F | Advocate double-booked | 409 `HEARING_CONFLICT` listing the clash; override possible only with a ≥5-char reason, audited as `hearing.create_conflict_override`. | Covered — › blocks double-booking the same advocate… |
+| S-10 | E | Advocate unavailable (ON_LEAVE) or leaves the firm | Member suspended → loses access on next request; their matters need reassignment; new hearings cannot be assigned to an inactive advocate. | Partly: suspension enforced per request — Covered (`security-hardening.test.ts` › a suspended member is refused immediately, and reactivation restores access); inactive advocate rejected (`lawyers.service.ts`) — **untested**; availability does not block scheduling; **Gap:** bulk reassignment (BL-R1-07; test BL-T04). |
+| S-11 | N | Same court hall, overlapping times | Informational warning only (cause lists share halls); scheduling succeeds. | Covered — › courtroom overlaps are informational warnings… |
+| S-12 | N | Court order uploaded | Stored privately with checksum; listed on the matter; timeline entry. | Covered (storage) — `documents-tasks.test.ts` › accepts a genuine PDF…; timeline records `DOCUMENT_UPLOADED`, not a structured order (Gap BL-R1-09). |
+| S-13 | F | Spoofed file (EXE renamed `.pdf`) or oversize upload | 415 / 413; nothing stored. | Covered — › rejects disallowed types, spoofed content and oversize files. |
+| S-14 | F | Path-traversal filename (`../../etc/passwd.pdf`) | Filename sanitised; stored under a server-generated key. | Covered — › sanitises path-traversal filenames. |
+| S-15 | F | Upload interrupted / DB write fails after the file is written | File removed; no orphan record; client sees an error and can retry. | Code, untested — compensating delete in `documents.service.ts`; add fault-injection test (BL-T05). Related but not equivalent: `security-hardening.test.ts` › a rejected upload leaves no document row behind (validation failure, not a DB failure after the write). |
+| S-16 | E | Document deleted by mistake | Soft-deleted (file retained); an authorised user can restore it within the retention window; restore audited. | **Gap** — soft delete covered (› soft-deleted documents disappear…), **no restore endpoint** (BL-R1-05). |
+| S-17 | F | Unauthorised member opens a private document | Not listed and 404 on direct access; access attempts logged. | Covered (denial) — `rbac.test.ts` › private documents are visible only to…; audit of the refused attempt: code exists (`modules/audit/access-denied.ts`, `access.not_found` / `access.denied`), not asserted for documents by a test. |
+| S-18 | F | Firm B changes an ID in the URL to Firm A's case | 404 (indistinguishable from "not found"); no data leaked. | Covered — `tenant-isolation.test.ts` › cannot read any Firm A record by ID (404, not 403); E2E `isolation.spec.ts` › another firm's record URLs show "not found" and the attempts are audited (BL-T02). |
+| S-19 | F | Request body sets `organizationId` / `createdById` of another firm/user | Ignored; server derives them from the session. | Covered — › ignores organizationId / ownership fields supplied in request bodies. |
+| S-20 | F | `X-Organization-Id` header switched to a firm the user does not belong to | 403. | Covered — › rejects switching into Firm A via the X-Organization-Id header (403). |
+| S-21 | F | Application query forgets the tenant filter | PostgreSQL RLS returns zero rows / refuses cross-tenant writes. | Covered — `database-security.test.ts` › returns zero rows without a tenant context…; › refuses to write a row into another tenant. |
+| S-22 | F | Someone tries to edit or delete audit history | Refused by privileges and triggers — even for the schema owner. | Covered — › audit log, document access log and case timeline are append-only. |
+| S-23 | F | Stolen refresh token replayed after rotation | Whole session family revoked; `auth.refresh_token_reuse_detected` audited. | Covered — `auth.test.ts` › rotates on every refresh; replaying a rotated token revokes… |
+| S-24 | F | Unauthorised user opens a case (same firm, not assigned) | 404; **security event recorded**. | Denial covered (`rbac.test.ts` › assigned-only advocates…). Audit of refusals covered for a same-firm 403 and a cross-firm 404 (`security-hardening.test.ts` › a 403 for a member is recorded…; › URL tampering with another firm's id (404) is recorded…); the same-firm, not-assigned 404 case: code exists (`access.not_found`), not asserted by a test. |
+| S-25 | F | Brute-force sign-in | Account locked after 5 failures for 15 min (423), even with the right password; generic error messages. | Covered — › locks the account after 5 failed attempts…; › uses the same error for unknown accounts… |
+| S-26 | E | User deactivated (suspended) mid-session | Next API call fails (membership not ACTIVE); refresh refused. | Covered (next API call) — `security-hardening.test.ts` › a suspended member is refused immediately, and reactivation restores access (BL-T03). Refresh after membership suspension: not asserted by a test; account-level suspension handled in `auth.service.ts` refresh. |
+| S-27 | F | Notification cannot be delivered (email provider down) | Business action still succeeds; failure logged; retry later. | Partly — emails sent via `sendEmailSafely` (failure logged, not thrown); **Gap:** no retry queue (BL-R2-03, BullMQ). |
+| S-28 | N | Matter disposed (closed) | Outcome required; pending hearings cancelled; matter can be archived (read-only); history preserved. | Covered — › closing requires an outcome, cancels pending hearings and makes the case archivable. |
+| S-29 | F | Edit attempted on an archived matter | 422 "archived and read-only". | Code, untested — `casesService.assertCaseAccess(..., { write: true })`; add test (no backlog item yet). |
+| S-30 | E | Task marked done while a prerequisite is open | 422 listing open prerequisites. | Covered — › a task cannot be completed while a prerequisite is unfinished. |
+| S-31 | F | Circular task dependency A→B→C→A | 422. | Covered — › rejects self-dependencies, duplicates and cycles. |
+| S-32 | N | Invoice overdue | Reminder sent; outstanding balance updated. | **Gap** — billing is Release 2 (BL-R2-02). |
+| S-33 | N | Client asks for case status | Firm shares the last recorded hearing/outcome **with its source and date** ("entered by X on D"; not "official"). | **Gap** — no provenance/"last verified" fields; no client portal (BL-R1-08, BL-R3-01). |
+| S-34 | N | Audit history review | Admin filters by user, resource, action and dates; sees PII masked. | Partly covered — `rbac.test.ts` › audit log is restricted to audit:read and records sensitive actions (asserts the 403 and that `client.create` / `client.pii_reveal` are recorded, filtered by `resourceId`); the action filter is exercised by `security-hardening.test.ts` (API) and E2E `isolation.spec.ts` (`/audit?action=`). User, resource-type and date filters and PII masking in audit records: code exists, not asserted by a test. The `/audit` page exists and renders in the smoke E2E spec. |
+| S-35 | F | Backup and restore | Documented, rehearsed restore of PostgreSQL + document storage with integrity check (SHA-256). | Partly — drill script `scripts/db-restore-drill.sh` (restore into a throw-away database, row counts + content fingerprint, RLS / trigger / grant checks, SHA-256 of stored files) and [BACKUP_AND_RESTORE_RUNBOOK.md](../operations/BACKUP_AND_RESTORE_RUNBOOK.md); first drill run 2026-12-22. Manual, not part of CI; hosted production backups / PITR are BL-R4-06. |
+| S-36 | E | Rate limiting | 429 in the standard envelope; no internals leaked. | Covered — `api-hygiene.test.ts` › rate limiter answers 429… |
+
+## Coverage summary (2026-12-22)
+
+- **Covered by automated tests:** 20 scenarios (S-03, 05, 06, 07, 09, 11, 12, 13, 14, 18, 19, 20, 21, 22, 23, 25, 28, 30, 31, 36), plus the access-denial half of S-17, the denial and most of the refusal audit of S-24, the suspension part of S-10, the next-request part of S-26, and part of S-34.
+- **Implemented, needs a test:** S-01, 04, 08, 15, 29; refresh after suspension (S-26); refusal audit for private documents (S-17) and for same-firm 404s (S-24); S-34 filters and masking.
+- **Gaps:** S-02, 16, 32, 33, and parts of S-10, S-12, S-27, S-35 (drill is manual; no hosted backups yet).
+
+Most "Covered" entries are API-level integration tests against a real PostgreSQL database. Browser (Playwright) specs in `frontend/e2e/` additionally cover S-18 (`isolation.spec.ts`), S-09 (`workflows.spec.ts`) and the S-07 adjournment flow (`lifecycle.spec.ts`); they ran locally on 2026-12-22, and the CI workflow (`.github/workflows/ci.yml`) has not yet run on GitHub.

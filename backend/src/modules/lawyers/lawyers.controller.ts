@@ -6,6 +6,7 @@ import { lawyersService } from './lawyers.service';
 import type {
   createLawyerBody,
   createStaffBody,
+  handoverBody,
   listLawyersQuery,
   listStaffQuery,
   updateLawyerBody,
@@ -26,4 +27,8 @@ export const lawyersController = {
   createStaff: (async ({ body }, req, res) => sendCreated(res, await lawyersService.createStaff(actorOf(req), body))) satisfies H<typeof createStaffBody>,
   updateStaff: (async ({ params, body }, req, res) =>
     sendOk(res, await lawyersService.updateStaff(actorOf(req), params.id, body))) satisfies H<typeof updateStaffBody, undefined, Id>,
+  handoverPreview: (async ({ params }, req, res) =>
+    sendOk(res, await lawyersService.handoverPreview(actorOf(req), params.id))) satisfies H<undefined, undefined, Id>,
+  handover: (async ({ params, body }, req, res) =>
+    sendOk(res, await lawyersService.handover(actorOf(req), params.id, body))) satisfies H<typeof handoverBody, undefined, Id>,
 };

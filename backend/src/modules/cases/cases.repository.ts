@@ -94,6 +94,35 @@ export const casesRepository = {
       },
     }),
 
+  /** BL-R1-01: cases in this firm sharing a CNR (on the case or as a recorded reference) or a court case number. */
+  findDuplicates: (scope: TenantScope, q: { cnrNumber?: string; courtCaseNumber?: string; courtId?: string; excludeId?: string }) => {
+    const or: Prisma.CaseWhereInput[] = [];
+    if (q.cnrNumber) {
+      or.push({ cnrNumber: q.cnrNumber });
+      or.push({ courtReferences: { some: { referenceType: 'CNR', referenceNumber: q.cnrNumber } } });
+    }
+    if (q.courtCaseNumber) or.push({ courtCaseNumber: { equals: q.courtCaseNumber, mode: 'insensitive' }, ...(q.courtId ? { courtId: q.courtId } : {}) });
+    return scope.db.case.findMany({
+      where: { organizationId: scope.organizationId, ...(q.excludeId ? { id: { not: q.excludeId } } : {}), OR: or },
+      select: {
+        id: true,
+        caseRef: true,
+        title: true,
+        status: true,
+        archivedAt: true,
+        cnrNumber: true,
+        courtCaseNumber: true,
+        courtId: true,
+        courtReferences: { where: { referenceType: 'CNR' }, select: { referenceNumber: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 25,
+    });
+  },
+
+  findAccessibleIds: async (scope: TenantScope, ids: string[], access: Prisma.CaseWhereInput) =>
+    (await scope.db.case.findMany({ where: { organizationId: scope.organizationId, id: { in: ids }, ...access }, select: { id: true } })).map((r) => r.id),
+
   findRaw: (scope: TenantScope, id: string) => scope.db.case.findFirst({ where: { id, organizationId: scope.organizationId } }),
 
   caseRefExists: async (scope: TenantScope, caseRef: string) =>
@@ -157,10 +186,48 @@ export const casesRepository = {
       select: { id: true, startAt: true, hearingType: true, purpose: true },
     }),
 
-  cancelPendingHearings: (scope: TenantScope, caseId: string) =>
+  // ---- closure checklist (BL-R1-06)
+  /** Future = still SCHEDULED and starting now or later. */
+  futureHearingsWhere: (scope: TenantScope, caseId: string, now: Date): Prisma.HearingWhereInput => ({
+    organizationId: scope.organizationId,
+    caseId,
+    status: 'SCHEDULED',
+    deletedAt: null,
+    startAt: { gte: now },
+  }),
+
+  async futureHearings(scope: TenantScope, caseId: string, now: Date, take: number) {
+    const where = casesRepository.futureHearingsWhere(scope, caseId, now);
+    const [items, total] = await Promise.all([
+      scope.db.hearing.findMany({
+        where,
+        select: { id: true, startAt: true, status: true, hearingType: true },
+        orderBy: { startAt: 'asc' },
+        take,
+      }),
+      scope.db.hearing.count({ where }),
+    ]);
+    return { items, total };
+  },
+
+  futureHearingIds: async (scope: TenantScope, caseId: string, now: Date) =>
+    (await scope.db.hearing.findMany({ where: casesRepository.futureHearingsWhere(scope, caseId, now), select: { id: true } })).map((h) => h.id),
+
+  cancelHearings: (scope: TenantScope, caseId: string, ids: string[], reason: string) =>
     scope.db.hearing.updateMany({
-      where: { organizationId: scope.organizationId, caseId, status: 'SCHEDULED', deletedAt: null },
-      data: { status: 'CANCELLED', adjournmentReason: 'Case closed' },
+      where: { organizationId: scope.organizationId, caseId, id: { in: ids }, status: 'SCHEDULED', deletedAt: null },
+      data: { status: 'CANCELLED', adjournmentReason: reason },
+    }),
+
+  countOpenTasks: (scope: TenantScope, caseId: string) =>
+    scope.db.task.count({ where: { organizationId: scope.organizationId, caseId, deletedAt: null, status: { not: 'DONE' } } }),
+
+  openTasks: (scope: TenantScope, caseId: string, access: Prisma.TaskWhereInput, take: number) =>
+    scope.db.task.findMany({
+      where: { AND: [{ organizationId: scope.organizationId, caseId, deletedAt: null, status: { not: 'DONE' } }, access] },
+      select: { id: true, title: true, dueDate: true, status: true },
+      orderBy: [{ dueDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
+      take,
     }),
 
   // ---- timeline (append-only)

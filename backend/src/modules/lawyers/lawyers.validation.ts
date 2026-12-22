@@ -43,3 +43,15 @@ export const updateStaffBody = z.object({
 export type UpdateStaffBody = z.infer<typeof updateStaffBody>;
 
 export const listStaffQuery = z.object({ includeInactive: booleanQuery() });
+
+/** BL-R1-07: bulk reassignment of an advocate's open work to another advocate. */
+export const handoverBody = z
+  .object({
+    toLawyerId: uuid(),
+    cases: z.boolean(),
+    hearings: z.boolean(),
+    tasks: z.boolean(),
+    note: optionalText(500),
+  })
+  .refine((b) => b.cases || b.hearings || b.tasks, { message: 'Choose at least one kind of work to hand over', path: ['cases'] });
+export type HandoverBody = z.infer<typeof handoverBody>;

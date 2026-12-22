@@ -40,9 +40,15 @@ export const optionalEmail = () =>
     .refine((v) => v === undefined || v === null || z.email().safeParse(v).success, 'Must be a valid email');
 
 /** Indian phone numbers: optional +91 / 0 prefix, 10 digits starting 6-9; landlines with STD code. */
+/**
+ * Indian mobile (optionally +91 / 0 prefixed) or STD landline. Spaces, hyphens and brackets are how
+ * people actually write numbers ("+91 98765 43210", "(011) 2345-6789"), so they are ignored for the
+ * check; the number is stored as entered.
+ */
 export const optionalPhone = () =>
   optionalText(20).refine(
-    (v) => v === undefined || v === null || /^(\+91[\s-]?|0)?[6-9]\d{9}$|^0\d{2,4}[\s-]?\d{6,8}$/.test(v),
+    (v) =>
+      v === undefined || v === null || /^(\+91|0)?[6-9]\d{9}$|^0\d{9,11}$/.test(v.replace(/[\s()-]/g, '')),
     'Must be a valid Indian phone number',
   );
 
@@ -52,10 +58,20 @@ export const optionalUuid = () =>
     .optional()
     .transform((v) => (v === '' || v === null ? null : v));
 
-export const isoDateTime = () => z.coerce.date({ message: 'Must be a valid date/time' });
+/** Required date/time. null and '' are rejected (plain coercion would turn null into 1 Jan 1970). */
+export const isoDateTime = () =>
+  z.preprocess(
+    (v) => (v === null || v === '' ? undefined : v),
+    z.coerce.date({ message: 'Must be a valid date/time' }),
+  );
+/**
+ * Optional date/time: '' or null clear the value. The literal branches MUST come before the
+ * coercion: z.coerce.date() turns null into 1 Jan 1970 (new Date(null)), which silently stored
+ * "no due date" as an overdue 1970 date.
+ */
 export const optionalDateTime = () =>
   z
-    .union([z.coerce.date({ message: 'Must be a valid date/time' }), z.literal(''), z.null()])
+    .union([z.literal(''), z.null(), z.coerce.date({ message: 'Must be a valid date/time' })])
     .optional()
     .transform((v) => (v === '' || v === null ? null : v));
 
@@ -74,7 +90,10 @@ export const searchQuery = () =>
     .transform((v) => (v ? v : undefined));
 
 /** Pagination + allow-listed sorting. Unknown sort columns are rejected (400), never interpolated. */
-export const paginationQuery = <const T extends readonly [string, ...string[]]>(sortFields: T, defaultSort: T[number]) =>
+export const paginationQuery = <const T extends readonly [string, ...string[]]>(
+  sortFields: T,
+  defaultSort: T[number],
+) =>
   z.object({
     page: z.coerce.number().int().min(1).default(1),
     limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -82,7 +101,10 @@ export const paginationQuery = <const T extends readonly [string, ...string[]]>(
     sortOrder: z.enum(['asc', 'desc']).default('desc'),
   });
 
-export const pageArgs = (q: { page: number; limit: number }) => ({ skip: (q.page - 1) * q.limit, take: q.limit });
+export const pageArgs = (q: { page: number; limit: number }) => ({
+  skip: (q.page - 1) * q.limit,
+  take: q.limit,
+});
 
 export const pageMeta = (q: { page: number; limit: number }, total: number): PageMeta => ({
   page: q.page,

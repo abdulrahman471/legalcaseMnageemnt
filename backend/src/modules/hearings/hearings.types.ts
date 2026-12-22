@@ -1,4 +1,4 @@
-import type { HearingStatus, HearingType } from '@prisma/client';
+import type { HearingStatus, HearingType, TaskStatus } from '@prisma/client';
 
 export interface HearingDto {
   id: string;
@@ -35,4 +35,13 @@ export interface HearingConflict {
   endAt: Date;
   caseRef: string | null;
   caseTitle: string;
+}
+
+/** BL-R1-03: an open task on the matter due on or before the adjourned hearing, offered for re-dating. */
+export interface RelatedTaskDto {
+  id: string;
+  title: string;
+  dueDate: Date | null;
+  status: TaskStatus;
+  assignee: { id: string; fullName: string } | null;
 }

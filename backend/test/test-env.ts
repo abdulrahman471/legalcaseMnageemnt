@@ -14,11 +14,12 @@ export function buildTestEnv(): Record<string, string> {
 
   const appUrl = pick('TEST_DATABASE_URL');
   const ownerUrl = pick('TEST_DIRECT_DATABASE_URL');
-  if (!appUrl || !ownerUrl) {
-    throw new Error('TEST_DATABASE_URL and TEST_DIRECT_DATABASE_URL must be set (see .env.example)');
+  const systemUrl = pick('TEST_SYSTEM_DATABASE_URL');
+  if (!appUrl || !ownerUrl || !systemUrl) {
+    throw new Error('TEST_DATABASE_URL, TEST_DIRECT_DATABASE_URL and TEST_SYSTEM_DATABASE_URL must be set (see .env.example)');
   }
-  // Both the runtime and the migration connection must target a test database.
-  for (const url of [appUrl, ownerUrl]) {
+  // The runtime, system and migration connections must all target a test database.
+  for (const url of [appUrl, ownerUrl, systemUrl]) {
     if (!/test/i.test(new URL(url).pathname)) {
       throw new Error(`Refusing to run tests against a non-test database: ${new URL(url).pathname}`);
     }
@@ -30,6 +31,12 @@ export function buildTestEnv(): Record<string, string> {
     LOG_LEVEL: 'silent',
     DATABASE_URL: appUrl,
     DIRECT_DATABASE_URL: ownerUrl,
+    SYSTEM_DATABASE_URL: systemUrl,
+    // Fixed 32-byte key, test database only. Never used outside the test database.
+    PII_ENCRYPTION_KEY: Buffer.from('lexflow-test-pii-key-0123456789a').toString('base64'),
+    PII_ENCRYPTION_KEY_ID: 'test1',
+    // A retired synthetic key, so key rotation (decrypt with an old key, re-key by backfill) is tested.
+    PII_ENCRYPTION_PREVIOUS_KEYS: `test0:${Buffer.from('lexflow-retired-test-pii-key-042').toString('base64')}`,
     JWT_ACCESS_SECRET: 'test-access-secret-0123456789abcdef0123456789abcdef',
     JWT_REFRESH_SECRET: 'test-refresh-secret-0123456789abcdef0123456789abcdef',
     JWT_ACCESS_EXPIRES_IN: '15m',

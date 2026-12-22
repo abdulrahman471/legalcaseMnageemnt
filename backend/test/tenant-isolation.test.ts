@@ -122,8 +122,12 @@ describe('tenant isolation (Firm B attacking Firm A)', () => {
     const search = await as(B).get('/search?q=Alpha');
     expect(search.status).toBe(200);
     for (const group of Object.values(search.body.data as Record<string, unknown[]>)) expect(group).toHaveLength(0);
-    const audit = await as(B).get(`/audit-logs?resourceId=${a.case}`);
-    expect(audit.body.data).toHaveLength(0);
+    // Firm B's log holds only B's OWN refused attempts on that id (SEC-GAP-02), never Firm A's events.
+    const audit = await as(B).get(`/audit-logs?resourceId=${a.case}&pageSize=100`);
+    for (const row of audit.body.data as { action: string; actor: { id: string } | null }[]) {
+      expect(row.action).toMatch(/^access\./);
+      expect(row.actor?.id).toBe(B.userId);
+    }
     const dash = await as(B).get('/dashboard');
     expect(dash.body.data.kpis.activeCases).toBe(1); // only Firm B's own matter from the previous test
   });

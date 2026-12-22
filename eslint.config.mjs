@@ -30,6 +30,13 @@ export default tseslint.config(
     rules: reactHooks.configs.recommended.rules,
   },
   {
+    // Playwright specs run in Node, not React: its fixture callback is named `use`, which the hooks
+    // rules would otherwise mistake for a React hook.
+    files: ['frontend/e2e/**/*.ts', 'frontend/playwright.config.ts'],
+    languageOptions: { globals: globals.node },
+    rules: { 'react-hooks/rules-of-hooks': 'off' },
+  },
+  {
     files: ['**/*.test.ts', '**/test/**/*.ts', 'frontend/e2e/**/*.ts'],
     rules: { '@typescript-eslint/no-non-null-assertion': 'off' },
   },

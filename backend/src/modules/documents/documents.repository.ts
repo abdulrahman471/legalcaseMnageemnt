@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import type { TenantScope } from '../../shared/db/prisma';
 import { pageArgs } from '../../shared/validation';
-import type { ListDocumentsQuery } from './documents.validation';
+import type { ListDeletedDocumentsQuery, ListDocumentsQuery } from './documents.validation';
 
 export const documentInclude = {
   case: { select: { id: true, caseRef: true, title: true } },
@@ -22,11 +22,26 @@ export const documentInclude = {
   },
 } satisfies Prisma.DocumentInclude;
 
+export const deletedDocumentInclude = {
+  ...documentInclude,
+  deletedBy: { select: { id: true, fullName: true } },
+} satisfies Prisma.DocumentInclude;
+
 export const documentsRepository = {
   async list(scope: TenantScope, where: Prisma.DocumentWhereInput, q: ListDocumentsQuery) {
     const fullWhere: Prisma.DocumentWhereInput = { AND: [where, { organizationId: scope.organizationId, deletedAt: null }] };
     const [items, total] = await Promise.all([
       scope.db.document.findMany({ where: fullWhere, include: documentInclude, orderBy: { [q.sortBy]: q.sortOrder }, ...pageArgs(q) }),
+      scope.db.document.count({ where: fullWhere }),
+    ]);
+    return { items, total };
+  },
+
+  /** Soft-deleted documents only, most recently deleted first by default. */
+  async listDeleted(scope: TenantScope, where: Prisma.DocumentWhereInput, q: ListDeletedDocumentsQuery) {
+    const fullWhere: Prisma.DocumentWhereInput = { AND: [where, { organizationId: scope.organizationId, deletedAt: { not: null } }] };
+    const [items, total] = await Promise.all([
+      scope.db.document.findMany({ where: fullWhere, include: deletedDocumentInclude, orderBy: [{ [q.sortBy]: q.sortOrder }, { id: 'asc' }], ...pageArgs(q) }),
       scope.db.document.count({ where: fullWhere }),
     ]);
     return { items, total };
@@ -38,11 +53,40 @@ export const documentsRepository = {
       include: documentInclude,
     }),
 
+  findAccessibleDeleted: (scope: TenantScope, id: string, access: Prisma.DocumentWhereInput) =>
+    scope.db.document.findFirst({
+      where: { AND: [access, { id, organizationId: scope.organizationId, deletedAt: { not: null } }] },
+      include: documentInclude,
+    }),
+
   create: (scope: TenantScope, data: Omit<Prisma.DocumentUncheckedCreateInput, 'organizationId'>) =>
     scope.db.document.create({ data: { ...data, organizationId: scope.organizationId } }),
 
   createVersion: (scope: TenantScope, data: Omit<Prisma.DocumentVersionUncheckedCreateInput, 'organizationId'>) =>
     scope.db.documentVersion.create({ data: { ...data, organizationId: scope.organizationId } }),
+
+  /** Full version history, newest first. */
+  listVersions: (scope: TenantScope, documentId: string) =>
+    scope.db.documentVersion.findMany({
+      where: { organizationId: scope.organizationId, documentId },
+      include: { uploadedBy: { select: { id: true, fullName: true } } },
+      orderBy: { versionNumber: 'desc' },
+    }),
+
+  findVersion: (scope: TenantScope, documentId: string, versionId: string) =>
+    scope.db.documentVersion.findFirst({ where: { id: versionId, organizationId: scope.organizationId, documentId } }),
+
+  /**
+   * Compare-and-set of currentVersion: returns false when another upload moved it first, so two
+   * concurrent "new version" requests can never both claim the same number.
+   */
+  async bumpCurrentVersion(scope: TenantScope, id: string, expected: number, next: number): Promise<boolean> {
+    const r = await scope.db.document.updateMany({
+      where: { id, organizationId: scope.organizationId, currentVersion: expected, deletedAt: null },
+      data: { currentVersion: next },
+    });
+    return r.count === 1;
+  },
 
   update: (scope: TenantScope, id: string, data: Prisma.DocumentUncheckedUpdateInput) =>
     scope.db.document.update({ where: { id, organizationId: scope.organizationId }, data, include: documentInclude }),

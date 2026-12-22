@@ -15,6 +15,12 @@
 #                               subject to the tenant policies.
 #   * lexflow_app               RUNTIME (the API). NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS,
 #                               owns nothing, has only the DML GRANTs that the migrations apply.
+#                               Setting app.rls_bypass has NO effect for this role.
+#   * lexflow_system            IDENTITY FLOWS of the API (login, refresh, invite acceptance,
+#                               session checks). Same attributes and DML GRANTs as lexflow_app, but
+#                               it is the only runtime login for which app.rls_bypass is honoured
+#                               (see migration 20261222090000_restrict_rls_bypass). Separate
+#                               credentials mean SQL running as lexflow_app can never lift RLS.
 #
 # Databases: lexflow_db (development), lexflow_test (automated tests only) and lexflow_shadow
 # (Prisma's scratch database for `prisma migrate dev`, owned by the migrator so the migrator does
@@ -35,18 +41,22 @@ LF_APP_USER="${APP_DB_USER:-lexflow_app}"
 LF_APP_PASSWORD="${APP_DB_PASSWORD:-lexflow_app_dev_password}"
 LF_MIGRATOR_USER="${MIGRATOR_DB_USER:-lexflow_migrator}"
 LF_MIGRATOR_PASSWORD="${MIGRATOR_DB_PASSWORD:-lexflow_migrator_dev_password}"
+# The system role name is fixed: the RLS bypass function refers to it by name.
+LF_SYSTEM_USER="lexflow_system"
+LF_SYSTEM_PASSWORD="${SYSTEM_DB_PASSWORD:-lexflow_system_dev_password}"
 
 lf_psql() {
   psql -v ON_ERROR_STOP=1 -X -q --username "$LF_ADMIN" \
     -v admin="$LF_ADMIN" -v main_db="$LF_MAIN_DB" -v test_db="$LF_TEST_DB" -v shadow_db="$LF_SHADOW_DB" \
     -v app_user="$LF_APP_USER" -v app_password="$LF_APP_PASSWORD" \
     -v migrator="$LF_MIGRATOR_USER" -v migrator_password="$LF_MIGRATOR_PASSWORD" \
+    -v system_user="$LF_SYSTEM_USER" -v system_password="$LF_SYSTEM_PASSWORD" \
     "$@"
 }
 
 # ----------------------------------------------------------------------------- 1. Roles & databases
 lf_psql --dbname "$LF_MAIN_DB" <<'EOSQL'
-SELECT format('CREATE ROLE %I', r) FROM unnest(ARRAY[:'migrator', :'app_user']) AS r
+SELECT format('CREATE ROLE %I', r) FROM unnest(ARRAY[:'migrator', :'app_user', :'system_user']) AS r
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) \gexec
 
 -- (Re)assert attributes every run so a hand-edited role converges back to least privilege.
@@ -54,6 +64,8 @@ SELECT format('ALTER ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSR
               :'migrator', :'migrator_password') \gexec
 SELECT format('ALTER ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION INHERIT PASSWORD %L',
               :'app_user', :'app_password') \gexec
+SELECT format('ALTER ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION INHERIT PASSWORD %L',
+              :'system_user', :'system_password') \gexec
 
 SELECT format('CREATE DATABASE %I OWNER %I', :'test_db', :'admin')
  WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'test_db') \gexec
@@ -64,7 +76,8 @@ SELECT format('ALTER DATABASE %I OWNER TO %I', :'shadow_db', :'migrator') \gexec
 -- Database-level access: nobody but the LEXFLOW roles may connect.
 SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', d),
        format('GRANT CONNECT, CREATE ON DATABASE %I TO %I', d, :'migrator'),
-       format('GRANT CONNECT ON DATABASE %I TO %I', d, :'app_user')
+       format('GRANT CONNECT ON DATABASE %I TO %I', d, :'app_user'),
+       format('GRANT CONNECT ON DATABASE %I TO %I', d, :'system_user')
   FROM unnest(ARRAY[:'main_db', :'test_db']) AS d \gexec
 SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', :'shadow_db') \gexec
 EOSQL
@@ -123,7 +136,9 @@ $$;
 -- still REVOKEs what the app must not have, e.g. UPDATE/DELETE on append-only tables).
 SELECT format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I',
               :'migrator', :'app_user') \gexec
+SELECT format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I',
+              :'migrator', :'system_user') \gexec
 EOSQL
 done
 
-echo "LEXFLOW roles ready: admin=$LF_ADMIN migrator=$LF_MIGRATOR_USER app=$LF_APP_USER; databases: $LF_MAIN_DB, $LF_TEST_DB, $LF_SHADOW_DB"
+echo "LEXFLOW roles ready: admin=$LF_ADMIN migrator=$LF_MIGRATOR_USER app=$LF_APP_USER system=$LF_SYSTEM_USER; databases: $LF_MAIN_DB, $LF_TEST_DB, $LF_SHADOW_DB"

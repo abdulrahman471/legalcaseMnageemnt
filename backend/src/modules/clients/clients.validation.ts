@@ -19,9 +19,13 @@ const pan = () =>
 const gstin = () =>
   optionalText(15)
     .transform((v) => (v ? v.toUpperCase() : v))
-    .refine((v) => !v || /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(v), 'GSTIN must be a valid 15-character GST number');
+    .refine(
+      (v) => !v || /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(v),
+      'GSTIN must be a valid 15-character GST number',
+    );
 
-const pincode = () => optionalText(6).refine((v) => !v || /^[1-9]\d{5}$/.test(v), 'PIN code must be 6 digits');
+const pincode = () =>
+  optionalText(6).refine((v) => !v || /^[1-9]\d{5}$/.test(v), 'PIN code must be 6 digits');
 
 const clientFields = {
   clientType: z.enum(CLIENT_TYPES),
@@ -83,3 +87,20 @@ export const contactBody = z.object({
 export type ContactBody = z.infer<typeof contactBody>;
 
 export const contactParams = z.object({ id: uuid(), contactId: uuid() });
+
+/**
+ * BL-R1-01 soft duplicate check, run while a client is being created or edited. POST (not GET) so a
+ * PAN never appears in a URL, a proxy log or browser history.
+ */
+export const duplicateCheckBody = z
+  .object({
+    name: optionalText(200),
+    email: optionalEmail(),
+    phone: optionalPhone(),
+    pan: pan(),
+    excludeId: uuid().optional(),
+  })
+  .refine((b) => !!(b.name || b.email || b.phone || b.pan), {
+    message: 'Give at least one of name, email, phone or PAN',
+  });
+export type DuplicateCheckBody = z.infer<typeof duplicateCheckBody>;

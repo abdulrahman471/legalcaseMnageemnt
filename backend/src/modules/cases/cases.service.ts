@@ -10,7 +10,7 @@ import {
 } from '@lexflow/shared';
 import { withTenant, type TenantScope } from '../../shared/db/prisma';
 import { conflict, notFound, unprocessable } from '../../shared/errors';
-import type { Actor, MemberAuth } from '../../shared/http/context';
+import { can, type Actor, type MemberAuth } from '../../shared/http/context';
 import { pageMeta } from '../../shared/validation';
 import { auditService } from '../audit/audit.service';
 import { clientsService } from '../clients/clients.service';
@@ -18,12 +18,14 @@ import { courtsService } from '../courts/courts.service';
 import { lawyersService } from '../lawyers/lawyers.service';
 import { notificationsService } from '../notifications/notifications.service';
 import { organizationsService } from '../organizations/organizations.service';
+import { taskAccessWhere } from '../tasks/tasks.service';
 import { casesRepository } from './cases.repository';
-import type { CaseAssignmentDto, CaseListItemDto, CaseRef } from './cases.types';
+import type { CaseAssignmentDto, CaseClosureCheckDto, CaseDuplicateField, CaseDuplicatesDto, CaseListItemDto, CaseRef } from './cases.types';
 import type {
   AssignLawyerBody,
   ChangeStatusBody,
   CreateCaseBody,
+  DuplicateCheckBody,
   EventsQuery,
   ListCasesQuery,
   PartyBody,
@@ -32,6 +34,10 @@ import type {
 } from './cases.validation';
 
 const NO_MATCH = '00000000-0000-0000-0000-000000000000';
+const CLOSURE_LIST_LIMIT = 10;
+const DISPOSAL_CANCEL_REASON = 'Case disposed';
+/** YYYY-MM-DD of the India Standard Time day containing `d` (IST is UTC+05:30, no DST). */
+const istDay = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
 
 // ----------------------------------------------------------------------------- Access rules
 
@@ -123,6 +129,33 @@ async function loadDetail(scope: TenantScope, auth: MemberAuth, id: string) {
 // ----------------------------------------------------------------------------- Service
 
 export const casesService = {
+  /**
+   * BL-R1-01 soft duplicate warning. Searches the whole firm (two people registering the same matter is
+   * the risk), but only describes matters the caller may open; others are only counted.
+   */
+  duplicateCheck: (actor: Actor, body: DuplicateCheckBody) =>
+    withTenant(actor.auth.organizationId, async (scope): Promise<CaseDuplicatesDto> => {
+      const courtCaseNumber = body.courtCaseNumber?.trim() || undefined;
+      const rows = await casesRepository.findDuplicates(scope, {
+        cnrNumber: body.cnrNumber ?? undefined,
+        courtCaseNumber,
+        courtId: body.courtId ?? undefined,
+        excludeId: body.excludeId,
+      });
+      if (!rows.length) return { matches: [], restrictedCount: 0 };
+      const visible = new Set(await casesRepository.findAccessibleIds(scope, rows.map((r) => r.id), caseAccessWhere(actor.auth)));
+      const matches = rows
+        .filter((r) => visible.has(r.id))
+        .map((r) => {
+          const matched: CaseDuplicateField[] = [];
+          if (body.cnrNumber && (r.cnrNumber === body.cnrNumber || r.courtReferences.some((x) => x.referenceNumber === body.cnrNumber))) matched.push('cnrNumber');
+          if (courtCaseNumber && r.courtCaseNumber?.toLowerCase() === courtCaseNumber.toLowerCase()) matched.push('courtCaseNumber');
+          return { id: r.id, caseRef: r.caseRef, title: r.title, status: r.status, archived: r.archivedAt !== null, matched };
+        })
+        .slice(0, 5);
+      return { matches, restrictedCount: rows.length - visible.size };
+    }),
+
   /**
    * For other modules: confirms the case exists in this organization AND the member may access it.
    * Unknown, foreign-tenant and inaccessible cases are indistinguishable (404).
@@ -268,15 +301,49 @@ export const casesService = {
         (k) => body[k] !== undefined && JSON.stringify(body[k]) !== JSON.stringify(before[k as keyof typeof before]),
       );
       if (changed.length) {
-        await casesService.recordEvent(scope, actor.auth.userId, id, 'CASE_UPDATED', `Case details updated (${changed.join(', ')})`, {
-          fields: changed,
-        });
+        // A CNR arriving after filing is a milestone of its own (BL-R1-02), not just "details updated".
+        if (changed.includes('cnrNumber')) {
+          const next = body.cnrNumber ?? null;
+          const [eventType, title] = !before.cnrNumber
+            ? ['CNR_RECORDED', `CNR recorded: ${next}`]
+            : !next
+              ? ['CNR_REMOVED', `CNR removed (was ${before.cnrNumber})`]
+              : ['CNR_CHANGED', `CNR changed: ${before.cnrNumber} → ${next}`];
+          await casesService.recordEvent(scope, actor.auth.userId, id, eventType, title, { previous: before.cnrNumber, current: next });
+        }
+        const others = changed.filter((k) => k !== 'cnrNumber');
+        if (others.length) {
+          await casesService.recordEvent(scope, actor.auth.userId, id, 'CASE_UPDATED', `Case details updated (${others.join(', ')})`, {
+            fields: others,
+          });
+        }
         await auditService.record(scope, actor, { action: 'case.update', resourceType: 'Case', resourceId: id, before, after: updated });
       }
       return loadDetail(scope, actor.auth, id);
     }),
 
-  /** Lifecycle status with an explicit transition table; closing requires an outcome. */
+  /**
+   * BL-R1-06 closure checklist: open tasks and future hearings the user should deal with before
+   * disposing of the matter. Read-only; nothing is changed here.
+   */
+  closureCheck: (actor: Actor, id: string) =>
+    withTenant(actor.auth.organizationId, async (scope): Promise<CaseClosureCheckDto> => {
+      await casesService.assertCaseAccess(scope, actor.auth, id);
+      const now = new Date();
+      const [openTaskCount, openTasks, hearings] = await Promise.all([
+        casesRepository.countOpenTasks(scope, id),
+        // Only tasks the member could open are described; the total is a count only.
+        can(actor.auth, 'tasks:read') ? casesRepository.openTasks(scope, id, taskAccessWhere(actor.auth), CLOSURE_LIST_LIMIT) : Promise.resolve([]),
+        casesRepository.futureHearings(scope, id, now, CLOSURE_LIST_LIMIT),
+      ]);
+      return { openTasks, openTaskCount, futureHearings: hearings.items, futureHearingCount: hearings.total };
+    }),
+
+  /**
+   * Lifecycle status with an explicit transition table. Closing (disposal, BL-R1-06) requires an
+   * outcome and records the disposal date; future hearings are cancelled only when the caller asks
+   * (`cancelFutureHearings`), and open tasks are never touched.
+   */
   changeStatus: (actor: Actor, id: string, body: ChangeStatusBody) =>
     withTenant(actor.auth.organizationId, async (scope) => {
       const ref = await casesService.assertCaseAccess(scope, actor.auth, id, { write: true });
@@ -284,37 +351,71 @@ export const casesService = {
       if (!CASE_STATUS_TRANSITIONS[ref.status].includes(body.status)) {
         throw unprocessable(`A case cannot move from ${CASE_STATUS_LABELS[ref.status]} to ${CASE_STATUS_LABELS[body.status]}`);
       }
-      if (body.status === 'CLOSED' && !body.outcome) {
+      const closing = body.status === 'CLOSED';
+      if (closing && !body.outcome) {
         throw unprocessable('Record the case outcome to close it', [{ path: 'outcome', message: 'Required when closing' }]);
       }
-      const data: Prisma.CaseUncheckedUpdateInput =
-        body.status === 'CLOSED'
-          ? { status: 'CLOSED', outcome: body.outcome, closedAt: new Date(), nextHearingDate: null }
-          : { status: body.status, ...(ref.status === 'CLOSED' ? { outcome: null, closedAt: null } : {}) };
+      const now = new Date();
+      const disposedAt = closing ? (body.disposalDate ?? now) : null;
+      if (disposedAt && body.disposalDate) {
+        const raw = (await casesRepository.findRaw(scope, id))!;
+        // Compare calendar days: filingDate is a DATE column, the disposal date is an instant (IST day).
+        if (raw.filingDate && istDay(disposedAt) < raw.filingDate.toISOString().slice(0, 10)) {
+          throw unprocessable('The disposal date cannot be before the filing date', [
+            { path: 'disposalDate', message: 'Must be on or after the filing date' },
+          ]);
+        }
+      }
+      const data: Prisma.CaseUncheckedUpdateInput = closing
+        ? { status: 'CLOSED', outcome: body.outcome, closedAt: disposedAt, nextHearingDate: null }
+        : { status: body.status, ...(ref.status === 'CLOSED' ? { outcome: null, closedAt: null } : {}) };
       await casesRepository.update(scope, id, data);
 
-      if (body.status === 'CLOSED') {
-        // Pending hearings of a closed matter are cancelled so calendars and conflict checks stay accurate.
-        await casesRepository.cancelPendingHearings(scope, id);
+      // Same transaction as the status change: either both happen or neither does.
+      let cancelledHearingIds: string[] = [];
+      if (closing && body.cancelFutureHearings) {
+        cancelledHearingIds = await casesRepository.futureHearingIds(scope, id, now);
+        if (cancelledHearingIds.length) {
+          await casesRepository.cancelHearings(scope, id, cancelledHearingIds, DISPOSAL_CANCEL_REASON);
+          for (const hearingId of cancelledHearingIds) {
+            await auditService.record(scope, actor, {
+              action: 'hearing.cancel',
+              resourceType: 'Hearing',
+              resourceId: hearingId,
+              metadata: { reason: DISPOSAL_CANCEL_REASON, caseId: id, via: 'case.status_change' },
+            });
+          }
+        }
       }
 
-      const title =
-        body.status === 'CLOSED'
-          ? `Case closed — ${CASE_OUTCOME_LABELS[body.outcome!]}`
-          : `Status changed: ${CASE_STATUS_LABELS[ref.status]} → ${CASE_STATUS_LABELS[body.status]}`;
+      const title = closing
+        ? `Case closed — ${CASE_OUTCOME_LABELS[body.outcome!]}`
+        : `Status changed: ${CASE_STATUS_LABELS[ref.status]} → ${CASE_STATUS_LABELS[body.status]}`;
       await casesService.recordEvent(scope, actor.auth.userId, id, 'STATUS_CHANGED', title, {
         from: ref.status,
         to: body.status,
         outcome: body.outcome ?? null,
         reason: body.reason ?? null,
+        ...(closing ? { disposalDate: disposedAt, cancelledHearings: cancelledHearingIds.length } : {}),
       });
+      if (cancelledHearingIds.length) {
+        const n = cancelledHearingIds.length;
+        await casesService.recordEvent(
+          scope,
+          actor.auth.userId,
+          id,
+          'HEARING_CANCELLED',
+          `${n} future hearing${n === 1 ? '' : 's'} cancelled — ${DISPOSAL_CANCEL_REASON}`,
+          { hearingIds: cancelledHearingIds },
+        );
+      }
       await auditService.record(scope, actor, {
         action: 'case.status_change',
         resourceType: 'Case',
         resourceId: id,
         before: { status: ref.status },
-        after: { status: body.status, outcome: body.outcome ?? null },
-        metadata: { reason: body.reason ?? null },
+        after: { status: body.status, outcome: body.outcome ?? null, ...(closing ? { closedAt: disposedAt } : {}) },
+        metadata: { reason: body.reason ?? null, ...(closing ? { cancelledHearingIds } : {}) },
       });
       return loadDetail(scope, actor.auth, id);
     }),

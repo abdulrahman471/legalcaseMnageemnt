@@ -1,0 +1,114 @@
+# LEXFLOW container release pipeline.
+#
+# Builds the three production images from infra/docker, scans each with Trivy, and writes a
+# CycloneDX SBOM. On pull requests the images are built and scanned only. On a push to main or a
+# v* tag they are also pushed to GitHub Container Registry with the workflow's own GITHUB_TOKEN
+# (no other credential is needed or stored).
+#
+# Deployment is NOT automated here: the hosting target has not been chosen yet. Run the
+# released images with infra/docker-compose.prod.yml (see docs/operations/RELEASE_AND_DEPLOY.md).
+name: Release images
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - 'infra/docker/**'
+      - 'backend/**'
+      - 'frontend/**'
+      - 'packages/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Build and scan ${{ matrix.name }} image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # used only by the push step, which runs on main and tags
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: api
+            dockerfile: infra/docker/api.Dockerfile
+            target: runtime
+          - name: migrate
+            dockerfile: infra/docker/api.Dockerfile
+            target: migrate
+          - name: web
+            dockerfile: infra/docker/web.Dockerfile
+            target: runtime
+    env:
+      PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Image name and tags
+        id: meta
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}/lexflow-${{ matrix.name }}"
+          tags="$repo:sha-${GITHUB_SHA::12}"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tags="$tags $repo:${GITHUB_REF_NAME#v}"; fi
+          if [ "$GITHUB_REF" = refs/heads/main ]; then tags="$tags $repo:main"; fi
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+          echo "local=$repo:sha-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        env:
+          DOCKER_BUILDKIT: '1'
+        run: |
+          docker build -f "${{ matrix.dockerfile }}" --target "${{ matrix.target }}" \
+            --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            -t "${{ steps.meta.outputs.local }}" .
+
+      # Blocking: a CRITICAL vulnerability with a fix available, or a secret baked into a layer.
+      # The migrate image carries the Prisma CLI, whose HIGH findings are tracked as SEC-GAP-11.
+      - name: Trivy image scan (CRITICAL, blocking)
+        run: >
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.1 image --quiet
+          --scanners vuln,secret --severity CRITICAL --ignore-unfixed --exit-code 1
+          "${{ steps.meta.outputs.local }}"
+      - name: Trivy image scan (HIGH, report only)
+        continue-on-error: true
+        run: >
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.1 image --quiet
+          --scanners vuln --severity HIGH --exit-code 1 "${{ steps.meta.outputs.local }}"
+
+      - name: SBOM (CycloneDX)
+        run: |
+          mkdir -p sbom
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/sbom:/out" aquasec/trivy:0.58.1 \
+            image --quiet --format cyclonedx --output "/out/lexflow-${{ matrix.name }}.cdx.json" "${{ steps.meta.outputs.local }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom-${{ matrix.name }}
+          path: sbom/
+          retention-days: 90
+
+      - name: Push to GitHub Container Registry
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for t in ${{ steps.meta.outputs.tags }}; do
+            docker tag "${{ steps.meta.outputs.local }}" "$t"
+            docker push "$t"
+          done
+          docker logout ghcr.io

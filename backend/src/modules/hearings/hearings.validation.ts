@@ -57,14 +57,20 @@ export const outcomeBody = z
     nextHearingType: z.enum(HEARING_TYPES).optional(),
     nextPurpose: optionalText(500),
     attendedUserIds: z.array(uuid()).max(20).optional(),
+    /** BL-R1-03: the court has not fixed the next date yet ("date awaited"); no follow-up is created. */
+    nextDateAwaited: z.boolean().optional(),
   })
   .refine((b) => b.status !== 'ADJOURNED' || !!b.adjournmentReason, {
     message: 'Give the reason for the adjournment',
     path: ['adjournmentReason'],
   })
-  .refine((b) => b.status !== 'ADJOURNED' || !!b.nextHearingAt, {
-    message: 'An adjourned matter needs the next date of hearing',
+  .refine((b) => b.status !== 'ADJOURNED' || !!b.nextHearingAt || b.nextDateAwaited === true, {
+    message: 'An adjourned matter needs the next date of hearing, or mark the next date as awaited',
     path: ['nextHearingAt'],
+  })
+  .refine((b) => !(b.nextHearingAt && b.nextDateAwaited), {
+    message: 'Give a next date or mark it as awaited, not both',
+    path: ['nextDateAwaited'],
   });
 export type OutcomeBody = z.infer<typeof outcomeBody>;
 
@@ -117,3 +123,20 @@ export type ParticipantBody = z.infer<typeof participantBody>;
 
 export const participantParams = z.object({ id: uuid(), participantId: uuid() });
 export const attendanceBody = z.object({ attended: z.boolean() });
+
+/**
+ * Calendar file export (.ics). Same range rules as the calendar. By default an event names the matter
+ * only by its reference (calendar apps sync to third-party clouds); party names need `detail=full`.
+ */
+export const calendarExportQuery = z
+  .object({
+    from: isoDateTime(),
+    to: isoDateTime(),
+    lawyerId: optionalUuid(),
+    courtId: optionalUuid(),
+    mine: booleanQuery(),
+    detail: z.enum(['minimal', 'full']).default('minimal'),
+  })
+  .refine((q) => q.to > q.from, { message: '"to" must be after "from"', path: ['to'] })
+  .refine((q) => q.to.getTime() - q.from.getTime() <= 100 * 24 * 60 * 60 * 1000, { message: 'Export range is limited to 100 days', path: ['to'] });
+export type CalendarExportQuery = z.infer<typeof calendarExportQuery>;

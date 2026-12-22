@@ -5,9 +5,10 @@ import { DOCUMENT_CATEGORY_LABELS } from '@lexflow/shared';
 import { config } from '../../config/env';
 import { logger } from '../../config/logger';
 import { withTenant, type TenantScope } from '../../shared/db/prisma';
-import { AppError, forbidden, notFound, unprocessable } from '../../shared/errors';
+import { AppError, conflict, forbidden, notFound, unprocessable } from '../../shared/errors';
 import { can, type Actor, type MemberAuth } from '../../shared/http/context';
-import { verifyUpload } from '../../shared/security/file-validation';
+import { verifyUpload, type VerifiedFile } from '../../shared/security/file-validation';
+import { scanUpload } from '../../shared/security/malware-scan';
 import { buildStorageKey, storage } from '../../shared/storage/storage';
 import { pageMeta } from '../../shared/validation';
 import { auditService } from '../audit/audit.service';
@@ -15,10 +16,23 @@ import { caseAccessWhere, casesService } from '../cases/cases.service';
 import { clientsService } from '../clients/clients.service';
 import { notificationsService } from '../notifications/notifications.service';
 import { documentsRepository } from './documents.repository';
-import type { DocumentDetailDto, DocumentDto, DownloadHandle } from './documents.types';
-import type { ListDocumentsQuery, UpdateDocumentBody, UploadDocumentBody } from './documents.validation';
+import type { DeletedDocumentDto, DocumentDetailDto, DocumentDto, DocumentVersionHistoryDto, DownloadHandle } from './documents.types';
+import type { ListDeletedDocumentsQuery, ListDocumentsQuery, UpdateDocumentBody, UploadDocumentBody } from './documents.validation';
 
 type DocumentRow = NonNullable<Awaited<ReturnType<typeof documentsRepository.findAccessible>>>;
+type DeletedDocumentRow = Awaited<ReturnType<typeof documentsRepository.listDeleted>>['items'][number];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Last moment a document soft-deleted at `deletedAt` can be restored (DOCUMENT_RESTORE_WINDOW_DAYS). */
+export function restoreDeadline(deletedAt: Date, windowDays: number = config.DOCUMENT_RESTORE_WINDOW_DAYS): Date {
+  return new Date(deletedAt.getTime() + windowDays * DAY_MS);
+}
+
+/** True while `now` is still inside the restore window that started at `deletedAt`. */
+export function isWithinRestoreWindow(deletedAt: Date, now: Date = new Date(), windowDays: number = config.DOCUMENT_RESTORE_WINDOW_DAYS): boolean {
+  return now.getTime() <= restoreDeadline(deletedAt, windowDays).getTime();
+}
 
 /**
  * Who may see a document:
@@ -70,10 +84,49 @@ function toDto(d: DocumentRow, auth: MemberAuth): DocumentDto {
   };
 }
 
+function toDeletedDto(d: DeletedDocumentRow, auth: MemberAuth, now: Date): DeletedDocumentDto {
+  const deletedAt = d.deletedAt ?? now;
+  return {
+    ...toDto(d, auth),
+    deletedAt,
+    deletedBy: d.deletedBy,
+    restorableUntil: restoreDeadline(deletedAt),
+    canRestore: can(auth, 'documents:delete') && isWithinRestoreWindow(deletedAt, now),
+  };
+}
+
 async function loadAccessible(scope: TenantScope, auth: MemberAuth, id: string): Promise<DocumentRow> {
   const d = await documentsRepository.findAccessible(scope, id, documentAccessWhere(auth));
   if (!d) throw notFound('Document');
   return d;
+}
+
+/** Writes the access-log row + audit entry for a download, then returns what the controller streams. */
+async function authorizeDownload(
+  scope: TenantScope,
+  actor: Actor,
+  d: DocumentRow,
+  v: { versionNumber: number; storageKey: string; originalFilename: string; mimeType: string; sizeBytes: bigint } | undefined,
+): Promise<DownloadHandle> {
+  if (!v || !(await storage.exists(v.storageKey))) {
+    logger.error({ documentId: d.id, versionNumber: v?.versionNumber }, 'Document file missing from storage');
+    throw new AppError(404, 'FILE_UNAVAILABLE', 'The file for this document is unavailable');
+  }
+  await documentsRepository.logAccess(scope, {
+    documentId: d.id,
+    versionNumber: v.versionNumber,
+    userId: actor.auth.userId,
+    action: 'DOWNLOAD',
+    ipAddress: actor.meta.ip,
+    userAgent: actor.meta.userAgent?.slice(0, 400) ?? null,
+  });
+  await auditService.record(scope, actor, {
+    action: 'document.download',
+    resourceType: 'Document',
+    resourceId: d.id,
+    metadata: { versionNumber: v.versionNumber, currentVersion: d.currentVersion, visibility: d.visibility },
+  });
+  return { filename: v.originalFilename, mimeType: v.mimeType, sizeBytes: Number(v.sizeBytes), storageKey: v.storageKey };
 }
 
 function assertVisibilityAllowed(auth: MemberAuth, visibility: string | undefined, uploadedById: string) {
@@ -82,6 +135,34 @@ function assertVisibilityAllowed(auth: MemberAuth, visibility: string | undefine
   }
   if (visibility === 'PRIVATE' && uploadedById !== auth.userId && !can(auth, 'documents:read_private')) {
     throw forbidden("Only the uploader or a partner can make someone else's document private");
+  }
+}
+
+/**
+ * Malware gate, run after the type checks and BEFORE anything is stored or any transaction opens.
+ * Infected → 422 MALWARE_DETECTED + audit `document.malware_blocked` (filename + signature only).
+ * Scanner unavailable → 503 MALWARE_SCAN_UNAVAILABLE when MALWARE_SCAN_FAIL_CLOSED, else allowed with a warning.
+ */
+async function assertMalwareFree(actor: Actor, verified: VerifiedFile, documentId: string | null): Promise<void> {
+  const outcome = await scanUpload(verified.buffer);
+  if (outcome.status === 'infected') {
+    await withTenant(actor.auth.organizationId, (scope) =>
+      auditService.record(scope, actor, {
+        action: 'document.malware_blocked',
+        resourceType: 'Document',
+        resourceId: documentId,
+        metadata: { originalFilename: verified.originalFilename, signature: outcome.signature },
+      }),
+    );
+    logger.warn({ requestId: actor.meta.requestId, signature: outcome.signature }, 'Upload blocked: malware detected');
+    throw new AppError(422, 'MALWARE_DETECTED', 'The file was rejected because the malware scanner flagged it');
+  }
+  if (outcome.status === 'unavailable') {
+    if (config.MALWARE_SCAN_FAIL_CLOSED) {
+      logger.error({ requestId: actor.meta.requestId, reason: outcome.reason }, 'Upload refused: malware scanner unavailable');
+      throw new AppError(503, 'MALWARE_SCAN_UNAVAILABLE', 'Uploads are temporarily unavailable because the file scanner cannot be reached. Try again shortly.');
+    }
+    logger.warn({ requestId: actor.meta.requestId, reason: outcome.reason }, 'Malware scanner unavailable: upload accepted UNSCANNED (MALWARE_SCAN_FAIL_CLOSED=false)');
   }
 }
 
@@ -134,6 +215,7 @@ export const documentsService = {
    */
   async upload(actor: Actor, body: UploadDocumentBody, file: Express.Multer.File | undefined): Promise<DocumentDto> {
     const verified = verifyUpload(file, config.maxUploadBytes);
+    await assertMalwareFree(actor, verified, null);
     const documentId = randomUUID();
     const storageKey = buildStorageKey(actor.auth.organizationId, documentId, 1, randomUUID());
     let written = false;
@@ -268,33 +350,169 @@ export const documentsService = {
     }),
 
   /**
-   * Authorized download. The access-log row and audit entry are committed BEFORE any byte is
-   * streamed, so every successful download is accounted for.
+   * Authorized download of the CURRENT version. The access-log row and audit entry are committed
+   * BEFORE any byte is streamed, so every successful download is accounted for.
    */
   async download(actor: Actor, id: string): Promise<{ handle: DownloadHandle; stream: Readable }> {
     const handle = await withTenant(actor.auth.organizationId, async (scope): Promise<DownloadHandle> => {
       const d = await loadAccessible(scope, actor.auth, id);
-      const v = d.versions[0];
-      if (!v || !(await storage.exists(v.storageKey))) {
-        logger.error({ documentId: id }, 'Document file missing from storage');
-        throw new AppError(404, 'FILE_UNAVAILABLE', 'The file for this document is unavailable');
-      }
-      await documentsRepository.logAccess(scope, {
-        documentId: id,
-        versionNumber: v.versionNumber,
-        userId: actor.auth.userId,
-        action: 'DOWNLOAD',
-        ipAddress: actor.meta.ip,
-        userAgent: actor.meta.userAgent?.slice(0, 400) ?? null,
-      });
-      await auditService.record(scope, actor, {
-        action: 'document.download',
-        resourceType: 'Document',
-        resourceId: id,
-        metadata: { versionNumber: v.versionNumber, visibility: d.visibility },
-      });
-      return { filename: v.originalFilename, mimeType: v.mimeType, sizeBytes: Number(v.sizeBytes), storageKey: v.storageKey };
+      return authorizeDownload(scope, actor, d, d.versions[0]);
     });
     return { handle, stream: await storage.createReadStream(handle.storageKey) };
   },
+
+  /** Authorized, access-logged download of one specific (possibly superseded) version. */
+  async downloadVersion(actor: Actor, id: string, versionId: string): Promise<{ handle: DownloadHandle; stream: Readable }> {
+    const handle = await withTenant(actor.auth.organizationId, async (scope): Promise<DownloadHandle> => {
+      const d = await loadAccessible(scope, actor.auth, id);
+      const v = await documentsRepository.findVersion(scope, d.id, versionId);
+      if (!v) throw notFound('Document version');
+      return authorizeDownload(scope, actor, d, v);
+    });
+    return { handle, stream: await storage.createReadStream(handle.storageKey) };
+  },
+
+  /** Version history, newest first. Same visibility rules as the document itself. */
+  listVersions: (actor: Actor, id: string) =>
+    withTenant(actor.auth.organizationId, async (scope): Promise<DocumentVersionHistoryDto[]> => {
+      const d = await loadAccessible(scope, actor.auth, id);
+      const versions = await documentsRepository.listVersions(scope, d.id);
+      const latest = versions[0]?.versionNumber;
+      return versions.map((v) => ({
+        id: v.id,
+        versionNumber: v.versionNumber,
+        originalFilename: v.originalFilename,
+        mimeType: v.mimeType,
+        sizeBytes: Number(v.sizeBytes),
+        sha256Checksum: v.sha256Checksum,
+        createdAt: v.createdAt,
+        uploadedBy: v.uploadedBy,
+        isCurrent: v.versionNumber === latest,
+      }));
+    }),
+
+  /**
+   * Upload a new version: same byte checks as the first upload (size, extension, MIME, content
+   * signature), then Version n+1 + currentVersion bump + audit + timeline in one transaction. The
+   * earlier versions and their files are kept untouched. Deleted documents cannot take versions (404).
+   */
+  async uploadVersion(actor: Actor, id: string, file: Express.Multer.File | undefined): Promise<DocumentDto> {
+    const verified = verifyUpload(file, config.maxUploadBytes);
+    await assertMalwareFree(actor, verified, id);
+    let storageKey: string | null = null;
+    try {
+      return await withTenant(actor.auth.organizationId, async (scope) => {
+        const d = await loadAccessible(scope, actor.auth, id);
+        if (d.caseId) await casesService.assertCaseAccess(scope, actor.auth, d.caseId, { write: true });
+        const previous = Math.max(d.currentVersion, d.versions[0]?.versionNumber ?? 0);
+        const next = previous + 1;
+
+        storageKey = buildStorageKey(actor.auth.organizationId, d.id, next, randomUUID());
+        await storage.put(storageKey, verified.buffer);
+
+        if (!(await documentsRepository.bumpCurrentVersion(scope, d.id, d.currentVersion, next))) {
+          throw conflict('Another version was uploaded at the same time. Reload the document and try again.');
+        }
+        await documentsRepository.createVersion(scope, {
+          documentId: d.id,
+          uploadedById: actor.auth.userId,
+          versionNumber: next,
+          storageProvider: storage.provider,
+          storageKey,
+          originalFilename: verified.originalFilename,
+          mimeType: verified.mimeType,
+          sizeBytes: BigInt(verified.sizeBytes),
+          sha256Checksum: verified.sha256,
+        });
+        await auditService.record(scope, actor, {
+          action: 'document.version_upload',
+          resourceType: 'Document',
+          resourceId: d.id,
+          before: { currentVersion: previous, sha256: d.versions[0]?.sha256Checksum ?? null },
+          after: {
+            currentVersion: next,
+            originalFilename: verified.originalFilename,
+            mimeType: verified.mimeType,
+            sizeBytes: verified.sizeBytes,
+            sha256: verified.sha256,
+          },
+        });
+        if (d.caseId) {
+          await casesService.recordEvent(
+            scope,
+            actor.auth.userId,
+            d.caseId,
+            'DOCUMENT_VERSION_UPLOADED',
+            `New version (v${next}) uploaded: ${timelineLabel(d.title, d.visibility)}`,
+            { documentId: d.id, versionNumber: next },
+          );
+        }
+        return toDto(await loadAccessible(scope, actor.auth, d.id), actor.auth);
+      });
+    } catch (err) {
+      if (storageKey) {
+        const key = storageKey;
+        await storage.remove(key).catch((e: unknown) => logger.error({ err: e, storageKey: key }, 'Failed to remove orphaned version upload'));
+      }
+      throw err;
+    }
+  },
+
+  /** "Recently deleted": soft-deleted documents the caller could see before they were removed. */
+  listDeleted: (actor: Actor, q: ListDeletedDocumentsQuery) =>
+    withTenant(actor.auth.organizationId, async (scope) => {
+      const where: Prisma.DocumentWhereInput = {
+        AND: [
+          documentAccessWhere(actor.auth),
+          q.caseId ? { caseId: q.caseId } : {},
+          q.clientId ? { clientId: q.clientId } : {},
+          q.q
+            ? {
+                OR: [
+                  { title: { contains: q.q, mode: 'insensitive' } },
+                  { versions: { some: { originalFilename: { contains: q.q, mode: 'insensitive' } } } },
+                ],
+              }
+            : {},
+        ],
+      };
+      const { items, total } = await documentsRepository.listDeleted(scope, where, q);
+      const now = new Date();
+      return {
+        items: items.map((d) => toDeletedDto(d, actor.auth, now)),
+        meta: { ...pageMeta(q, total), restoreWindowDays: config.DOCUMENT_RESTORE_WINDOW_DAYS },
+      };
+    }),
+
+  /**
+   * Undo a soft delete within DOCUMENT_RESTORE_WINDOW_DAYS. Same access rules as delete (case write
+   * access; archived cases are read-only). Outside the window → 422; the file stays retained.
+   */
+  restore: (actor: Actor, id: string) =>
+    withTenant(actor.auth.organizationId, async (scope) => {
+      const d = await documentsRepository.findAccessibleDeleted(scope, id, documentAccessWhere(actor.auth));
+      if (!d?.deletedAt) throw notFound('Deleted document');
+      if (d.caseId) await casesService.assertCaseAccess(scope, actor.auth, d.caseId, { write: true });
+      if (!isWithinRestoreWindow(d.deletedAt)) {
+        const days = config.DOCUMENT_RESTORE_WINDOW_DAYS;
+        throw unprocessable(
+          `This document was deleted more than ${days} day${days === 1 ? '' : 's'} ago and can no longer be restored. The file is still retained for the firm's records.`,
+          { deletedAt: d.deletedAt.toISOString(), restorableUntil: restoreDeadline(d.deletedAt).toISOString(), restoreWindowDays: days },
+        );
+      }
+      await documentsRepository.update(scope, id, { deletedAt: null, deletedById: null });
+      await auditService.record(scope, actor, {
+        action: 'document.restore',
+        resourceType: 'Document',
+        resourceId: id,
+        before: { deletedAt: d.deletedAt.toISOString(), deletedById: d.deletedById },
+        after: { title: d.title, category: d.category, visibility: d.visibility, caseId: d.caseId, clientId: d.clientId },
+      });
+      if (d.caseId) {
+        await casesService.recordEvent(scope, actor.auth.userId, d.caseId, 'DOCUMENT_RESTORED', `Document restored: ${timelineLabel(d.title, d.visibility)}`, {
+          documentId: id,
+        });
+      }
+      return toDto(await loadAccessible(scope, actor.auth, id), actor.auth);
+    }),
 };

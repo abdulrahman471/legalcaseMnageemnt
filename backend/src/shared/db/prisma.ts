@@ -14,6 +14,20 @@ export const prisma = new PrismaClient({
   transactionOptions: { maxWait: 5_000, timeout: 15_000 },
 });
 
+/**
+ * Second client for identity flows, connected as `lexflow_system`. Only this login (and the
+ * schema owner) can lift RLS with app.rls_bypass; the runtime login above cannot, even if some
+ * SQL sets the flag (migration 20261222090000_restrict_rls_bypass). Used ONLY by withSystem().
+ */
+const systemPrisma = new PrismaClient({
+  datasourceUrl: config.SYSTEM_DATABASE_URL,
+  log: config.isProduction ? ['error'] : ['error', 'warn'],
+  transactionOptions: { maxWait: 5_000, timeout: 15_000 },
+});
+
+/** Closes both connection pools (graceful shutdown, test teardown). */
+export const disconnectDatabases = () => Promise.all([prisma.$disconnect(), systemPrisma.$disconnect()]);
+
 export type Db = Prisma.TransactionClient;
 
 /**
@@ -40,12 +54,12 @@ export async function withTenant<T>(organizationId: string, fn: (scope: TenantSc
 }
 
 /**
- * Runs `fn` in a transaction with RLS bypass enabled. Reserved for identity flows (login,
- * registration, refresh, invite acceptance, membership listing for the signed-in user) and seed
- * scripts. Every use must still filter explicitly by the authenticated user / token.
+ * Runs `fn` in a transaction with RLS bypass enabled, on the `lexflow_system` connection.
+ * Reserved for identity flows (login, registration, refresh, invite acceptance, membership listing
+ * for the signed-in user). Every use must still filter explicitly by the authenticated user / token.
  */
 export async function withSystem<T>(fn: (db: Db) => Promise<T>): Promise<T> {
-  return prisma.$transaction(async (tx) => {
+  return systemPrisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.rls_bypass', 'on', true)`;
     return fn(tx);
   });

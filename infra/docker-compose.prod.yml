@@ -1,0 +1,100 @@
+# LEXFLOW production-style stack: the three release images plus optional bundled services.
+#
+#   docker compose -f infra/docker-compose.prod.yml --env-file .env.production up -d
+#
+# .env.production is NOT committed (.gitignore covers .env.*). Build it from .env.example with
+# production values: separate JWT secrets, a real PII_ENCRYPTION_KEY, EMAIL_PROVIDER=resend|smtp.
+# Image names default to locally built tags; set LEXFLOW_*_IMAGE to the GHCR tags from the release
+# workflow (for example ghcr.io/<owner>/<repo>/lexflow-api:sha-<commit>).
+#
+# Database: point DATABASE_URL / SYSTEM_DATABASE_URL / DIRECT_DATABASE_URL at a managed PostgreSQL 17
+# whose roles were created with infra/postgres/init. The "bundled-db" profile starts a local
+# PostgreSQL instead (single host, you own its backups). The "malware-scan" profile starts ClamAV;
+# then set MALWARE_SCAN=clamav and CLAMAV_HOST=clamav.
+#
+# TLS is terminated in front of this stack (load balancer or reverse proxy); "web" listens on 8080.
+name: lexflow-prod
+
+x-api-env: &api-env
+  env_file: ${LEXFLOW_ENV_FILE:-../.env.production}
+  environment:
+    NODE_ENV: production
+
+services:
+  migrate:
+    image: ${LEXFLOW_MIGRATE_IMAGE:-lexflow-migrate:local}
+    <<: *api-env
+    restart: 'no'
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+
+  api:
+    image: ${LEXFLOW_API_IMAGE:-lexflow-api:local}
+    <<: *api-env
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    image: ${LEXFLOW_WEB_IMAGE:-lexflow-web:local}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp, /var/cache/nginx]
+    volumes:
+      # The nginx entrypoint renders /etc/nginx/templates into conf.d at start, as uid 101, so this
+      # in-memory directory must be writable by that user (a plain tmpfs entry is root-owned 0775).
+      - type: tmpfs
+        target: /etc/nginx/conf.d
+        tmpfs:
+          mode: 01777
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    environment:
+      API_UPSTREAM: http://api:4000
+    ports:
+      - '${LEXFLOW_HTTP_BIND:-127.0.0.1:8080}:8080'
+    depends_on:
+      api:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    profiles: [bundled-db]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-lexflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-lexflow_db}
+      # infra/postgres/init creates the least-privilege roles; no development defaults here.
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD}
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:?set MIGRATOR_DB_PASSWORD}
+      SYSTEM_DB_PASSWORD: ${SYSTEM_DB_PASSWORD:?set SYSTEM_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  clamav:
+    image: clamav/clamav:1.4
+    profiles: [malware-scan]
+    restart: unless-stopped
+    volumes:
+      - clamav-db:/var/lib/clamav
+
+volumes:
+  uploads:
+  pgdata:
+  clamav-db:

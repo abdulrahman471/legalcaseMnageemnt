@@ -9,7 +9,7 @@
  */
 import { PrismaClient } from '@prisma/client';
 import { config } from '../src/config/env';
-import { prisma as appPrisma } from '../src/shared/db/prisma';
+import { disconnectDatabases } from '../src/shared/db/prisma';
 import { seedCatalog } from './seed/catalog';
 import { DEMO_LOGINS, DEMO_PASSWORD, demoAlreadySeeded, seedDemo } from './seed/demo';
 
@@ -44,7 +44,7 @@ async function main() {
     for (const l of DEMO_LOGINS) console.log(`  ${l.email.padEnd(36)} ${l.name.padEnd(16)} ${l.roles.join(' | ')}`);
   } finally {
     await owner.$disconnect();
-    await appPrisma.$disconnect();
+    await disconnectDatabases();
   }
 }
 

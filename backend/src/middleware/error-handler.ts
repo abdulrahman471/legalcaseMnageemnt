@@ -3,7 +3,9 @@ import { Prisma } from '@prisma/client';
 import { MulterError } from 'multer';
 import { ZodError } from 'zod';
 import { logger } from '../config/logger';
+import { auditRefusedAccess } from '../modules/audit/access-denied';
 import { AppError } from '../shared/errors';
+import { captureServerError } from '../shared/monitoring/sentry';
 
 export const notFoundHandler: RequestHandler = (req, res) => {
   res.status(404).json({
@@ -54,13 +56,34 @@ function toAppError(err: unknown): AppError {
   return new AppError(500, 'INTERNAL_ERROR', 'An unexpected error occurred');
 }
 
+/**
+ * 5xx answers that report a known server state rather than a fault (for example the AI assistant
+ * has no provider configured). They are logged as warnings and are not sent to error monitoring.
+ */
+const EXPECTED_5XX = new Set(['AI_NOT_CONFIGURED']);
+
 /** Uniform JSON error envelope. Stack traces and SQL never leave the server. */
-export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
+export const errorHandler: ErrorRequestHandler = async (err, req, res, _next) => {
   const appError = toAppError(err);
-  if (appError.status >= 500) {
+  if (appError.status >= 500 && EXPECTED_5XX.has(appError.code)) {
+    res.locals.expectedError = true;
+    logger.warn({ code: appError.code, requestId: req.requestId, path: req.path }, appError.message);
+  } else if (appError.status >= 500) {
     logger.error({ err, requestId: req.requestId, path: req.path }, 'Unhandled error');
+    // Route PATTERN (e.g. /api/v1/cases/:id), never the concrete URL or query string.
+    const routePath = (req.route as { path?: unknown } | undefined)?.path;
+    captureServerError(err, {
+      requestId: req.requestId,
+      route: typeof routePath === 'string' ? `${req.baseUrl}${routePath}` : 'unmatched',
+      status: appError.status,
+      organizationId: req.member?.organizationId,
+    });
   }
   if (res.headersSent) return;
+  if (appError.status === 403 || appError.status === 404) {
+    // Written before responding so the record exists by the time the client sees the refusal.
+    await auditRefusedAccess(req, appError.status, appError.code);
+  }
   res.status(appError.status).json({
     success: false,
     error: {

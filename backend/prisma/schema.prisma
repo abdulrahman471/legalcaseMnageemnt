@@ -274,6 +274,12 @@ model Organization {
   caseRefPrefix       String    @default("LF") @db.VarChar(10)
   nextCaseSeq         Int       @default(1)
   isActive            Boolean   @default(true)
+  /// AI matter assistant: off until the firm owner opts in (docs/security/AI_ASSISTANT.md).
+  aiAssistantEnabled    Boolean   @default(false)
+  /// Send real party/client names to the AI provider instead of placeholders. Off by default.
+  aiIncludePartyNames   Boolean   @default(false)
+  aiSettingsUpdatedAt   DateTime?
+  aiSettingsUpdatedById String?   @db.Uuid
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
   deletedAt           DateTime?
@@ -391,8 +397,14 @@ model Client {
   city              String?      @db.VarChar(80)
   state             String?      @db.VarChar(80)
   pincode           String?      @db.VarChar(6)
-  /// Stored in full; always MASKED in API responses unless revealed via the audited endpoint.
+  /// LEGACY plaintext column — never written by the application. Existing values are moved into
+  /// panCiphertext by `pnpm pii:backfill`; the column will be dropped afterwards (SEC-GAP-03).
   pan               String?      @db.VarChar(10)
+  /// AES-256-GCM ciphertext (v1:<keyId>:<iv>:<tag>:<ct>), bound to organizationId + id. Revealed
+  /// only through the audited PII endpoint.
+  panCiphertext     String?      @db.Text
+  /// Last four characters, for the masked display (XXXXXX1234).
+  panLast4          String?      @db.VarChar(4)
   gstin             String?      @db.VarChar(15)
   occupation        String?      @db.VarChar(120)
   notes             String?      @db.VarChar(2000)
@@ -798,7 +810,8 @@ model Document {
   description    String?            @db.VarChar(1000)
   category       DocumentCategory
   visibility     DocumentVisibility @default(TEAM)
-  /// Release 1 stores exactly one version (1). Release 3 adds multi-version history & approval.
+  /// Number of the latest DocumentVersion (the one served by download). Release 1 supports "upload new version"
+  /// (append-only history, older files retained); Release 3 adds version approval workflows.
   currentVersion Int                @default(1)
   retentionUntil DateTime?
   deletedById    String?            @db.Uuid

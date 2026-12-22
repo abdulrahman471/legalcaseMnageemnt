@@ -3,6 +3,7 @@ import { idParams } from '../../shared/validation';
 import { hearingsController as c } from './hearings.controller';
 import {
   attendanceBody,
+  calendarExportQuery,
   calendarQuery,
   cancelBody,
   conflictsQuery,
@@ -20,6 +21,7 @@ const WRITE = ['hearings:read', 'hearings:write', 'cases:read'] as const;
 
 // Static paths first so they are not captured by /:id.
 r.get('/', { summary: 'List hearings (filters, pagination; scoped to accessible cases)', permission: [...READ], query: listHearingsQuery }, c.list);
+r.get('/calendar.ics', { summary: 'Download hearings in a date range as an iCalendar file (party names only with detail=full; audited)', permission: [...READ], query: calendarExportQuery }, c.calendarIcs);
 r.get('/calendar', { summary: 'Hearings in a date range (max 100 days) for calendar views', permission: [...READ], query: calendarQuery }, c.calendar);
 r.get(
   '/conflicts',
