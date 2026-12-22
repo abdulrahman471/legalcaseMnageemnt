@@ -2,7 +2,13 @@ import type { Prisma } from '@prisma/client';
 import type { TenantScope } from '../../shared/db/prisma';
 
 /** Most items of each kind drawn on a graph. */
-export const GRAPH_LIMITS = { hearings: 10, obligations: 15, relatedMatters: 15, links: 50, partyCandidates: 400 } as const;
+export const GRAPH_LIMITS = {
+  hearings: 10,
+  obligations: 15,
+  relatedMatters: 15,
+  links: 50,
+  partyCandidates: 400,
+} as const;
 
 const caseBrief = { id: true, caseRef: true, title: true, status: true } satisfies Prisma.CaseSelect;
 const linkSelect = {
@@ -30,7 +36,11 @@ export const relationsRepository = {
 
   findLink: (scope: TenantScope, caseId: string, linkId: string) =>
     scope.db.caseLink.findFirst({
-      where: { id: linkId, organizationId: scope.organizationId, OR: [{ fromCaseId: caseId }, { toCaseId: caseId }] },
+      where: {
+        id: linkId,
+        organizationId: scope.organizationId,
+        OR: [{ fromCaseId: caseId }, { toCaseId: caseId }],
+      },
       select: linkSelect,
     }),
 
@@ -49,19 +59,34 @@ export const relationsRepository = {
     }),
 
   countLinks: (scope: TenantScope, caseId: string) =>
-    scope.db.caseLink.count({ where: { organizationId: scope.organizationId, OR: [{ fromCaseId: caseId }, { toCaseId: caseId }] } }),
+    scope.db.caseLink.count({
+      where: { organizationId: scope.organizationId, OR: [{ fromCaseId: caseId }, { toCaseId: caseId }] },
+    }),
 
-  create: (scope: TenantScope, data: { fromCaseId: string; toCaseId: string; kind: LinkRow['kind']; note: string | null; createdById: string }) =>
+  create: (
+    scope: TenantScope,
+    data: {
+      fromCaseId: string;
+      toCaseId: string;
+      kind: LinkRow['kind'];
+      note: string | null;
+      createdById: string;
+    },
+  ) =>
     scope.db.caseLink.create({ data: { ...data, organizationId: scope.organizationId }, select: linkSelect }),
 
-  remove: (scope: TenantScope, id: string) => scope.db.caseLink.deleteMany({ where: { id, organizationId: scope.organizationId } }),
+  remove: (scope: TenantScope, id: string) =>
+    scope.db.caseLink.deleteMany({ where: { id, organizationId: scope.organizationId } }),
 
   accessibleCaseIds: async (scope: TenantScope, ids: string[], where: Prisma.CaseWhereInput) =>
     ids.length
       ? new Set(
-          (await scope.db.case.findMany({ where: { AND: [{ organizationId: scope.organizationId, id: { in: ids } }, where] }, select: { id: true } })).map(
-            (c) => c.id,
-          ),
+          (
+            await scope.db.case.findMany({
+              where: { AND: [{ organizationId: scope.organizationId, id: { in: ids } }, where] },
+              select: { id: true },
+            })
+          ).map((c) => c.id),
         )
       : new Set<string>(),
 
@@ -71,10 +96,17 @@ export const relationsRepository = {
       where: { id: caseId, organizationId: scope.organizationId },
       select: {
         ...caseBrief,
-        parties: { select: { id: true, name: true, partyRole: true, isOurClient: true }, orderBy: { createdAt: 'asc' } },
+        parties: {
+          select: { id: true, name: true, partyRole: true, isOurClient: true },
+          orderBy: { createdAt: 'asc' },
+        },
         lawyers: {
           where: { unassignedAt: null },
-          select: { lawyerId: true, assignmentRole: true, lawyer: { select: { membership: { select: { user: { select: { fullName: true } } } } } } },
+          select: {
+            lawyerId: true,
+            assignmentRole: true,
+            lawyer: { select: { membership: { select: { user: { select: { fullName: true } } } } } },
+          },
         },
       },
     }),
@@ -103,7 +135,12 @@ export const relationsRepository = {
     }),
 
   /** Parties of OTHER matters the caller may open whose name contains one of the tokens. */
-  partyCandidates: (scope: TenantScope, tokens: string[], excludeCaseId: string, access: Prisma.CaseWhereInput) =>
+  partyCandidates: (
+    scope: TenantScope,
+    tokens: string[],
+    excludeCaseId: string,
+    access: Prisma.CaseWhereInput,
+  ) =>
     scope.db.caseParty.findMany({
       where: {
         organizationId: scope.organizationId,

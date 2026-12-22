@@ -1,4 +1,11 @@
-import { ASSIGNMENT_ROLE_LABELS, CASE_LINK_INVERSE_LABELS, CASE_LINK_KIND_LABELS, DOCUMENT_CATEGORY_LABELS, HEARING_TYPE_LABELS, PARTY_ROLE_LABELS } from '@lexflow/shared';
+import {
+  ASSIGNMENT_ROLE_LABELS,
+  CASE_LINK_INVERSE_LABELS,
+  CASE_LINK_KIND_LABELS,
+  DOCUMENT_CATEGORY_LABELS,
+  HEARING_TYPE_LABELS,
+  PARTY_ROLE_LABELS,
+} from '@lexflow/shared';
 import { withTenant } from '../../shared/db/prisma';
 import { conflict, notFound, unprocessable } from '../../shared/errors';
 import { formatIstDateTime } from '../../shared/format';
@@ -58,7 +65,10 @@ export const relationsService = {
 
   addLink: (actor: Actor, caseId: string, body: CreateLinkBody) =>
     withTenant(actor.auth.organizationId, async (scope): Promise<CaseLinkDto> => {
-      if (body.toCaseId === caseId) throw unprocessable('A matter cannot be linked to itself', [{ path: 'toCaseId', message: 'Choose another matter' }]);
+      if (body.toCaseId === caseId)
+        throw unprocessable('A matter cannot be linked to itself', [
+          { path: 'toCaseId', message: 'Choose another matter' },
+        ]);
       const from = await casesService.assertCaseAccess(scope, actor.auth, caseId, { write: true });
       // The other matter must be one the caller can open (an archived one is fine: appeals follow disposal).
       const to = await casesService.assertCaseAccess(scope, actor.auth, body.toCaseId);
@@ -76,9 +86,28 @@ export const relationsService = {
         createdById: actor.auth.userId,
       });
       const meta = { linkId: link.id, kind: link.kind, fromCaseId: caseId, toCaseId: body.toCaseId };
-      await casesService.recordEvent(scope, actor.auth.userId, caseId, 'CASE_LINKED', `${CASE_LINK_KIND_LABELS[link.kind]} ${to.caseRef}`.slice(0, 300), meta);
-      await casesService.recordEvent(scope, actor.auth.userId, body.toCaseId, 'CASE_LINKED', `${CASE_LINK_INVERSE_LABELS[link.kind]} ${from.caseRef}`.slice(0, 300), meta);
-      await auditService.record(scope, actor, { action: 'case.link_add', resourceType: 'CaseLink', resourceId: link.id, after: { ...meta, note: link.note } });
+      await casesService.recordEvent(
+        scope,
+        actor.auth.userId,
+        caseId,
+        'CASE_LINKED',
+        `${CASE_LINK_KIND_LABELS[link.kind]} ${to.caseRef}`.slice(0, 300),
+        meta,
+      );
+      await casesService.recordEvent(
+        scope,
+        actor.auth.userId,
+        body.toCaseId,
+        'CASE_LINKED',
+        `${CASE_LINK_INVERSE_LABELS[link.kind]} ${from.caseRef}`.slice(0, 300),
+        meta,
+      );
+      await auditService.record(scope, actor, {
+        action: 'case.link_add',
+        resourceType: 'CaseLink',
+        resourceId: link.id,
+        after: { ...meta, note: link.note },
+      });
       return toLinkDto(link, caseId, new Set([body.toCaseId]));
     }),
 
@@ -89,9 +118,28 @@ export const relationsService = {
       if (!link) throw notFound('Link');
       await relationsRepository.remove(scope, link.id);
       const meta = { linkId: link.id, kind: link.kind, fromCaseId: link.fromCaseId, toCaseId: link.toCaseId };
-      await casesService.recordEvent(scope, actor.auth.userId, link.fromCaseId, 'CASE_UNLINKED', `Link removed: ${CASE_LINK_KIND_LABELS[link.kind]} ${link.toCase.caseRef}`.slice(0, 300), meta);
-      await casesService.recordEvent(scope, actor.auth.userId, link.toCaseId, 'CASE_UNLINKED', `Link removed: ${CASE_LINK_INVERSE_LABELS[link.kind]} ${link.fromCase.caseRef}`.slice(0, 300), meta);
-      await auditService.record(scope, actor, { action: 'case.link_remove', resourceType: 'CaseLink', resourceId: link.id, before: { ...meta, note: link.note } });
+      await casesService.recordEvent(
+        scope,
+        actor.auth.userId,
+        link.fromCaseId,
+        'CASE_UNLINKED',
+        `Link removed: ${CASE_LINK_KIND_LABELS[link.kind]} ${link.toCase.caseRef}`.slice(0, 300),
+        meta,
+      );
+      await casesService.recordEvent(
+        scope,
+        actor.auth.userId,
+        link.toCaseId,
+        'CASE_UNLINKED',
+        `Link removed: ${CASE_LINK_INVERSE_LABELS[link.kind]} ${link.fromCase.caseRef}`.slice(0, 300),
+        meta,
+      );
+      await auditService.record(scope, actor, {
+        action: 'case.link_remove',
+        resourceType: 'CaseLink',
+        resourceId: link.id,
+        before: { ...meta, note: link.note },
+      });
       return { id: link.id };
     }),
 
@@ -106,7 +154,9 @@ export const relationsService = {
       const [links, hearings, documents, obligations] = await Promise.all([
         relationsRepository.linksOf(scope, caseId),
         showHearings ? relationsRepository.latestHearings(scope, caseId) : Promise.resolve([]),
-        showDocuments ? relationsRepository.documentCounts(scope, caseId, documentAccessWhere(actor.auth)) : Promise.resolve([]),
+        showDocuments
+          ? relationsRepository.documentCounts(scope, caseId, documentAccessWhere(actor.auth))
+          : Promise.resolve([]),
         relationsRepository.openObligations(scope, caseId),
       ]);
 
@@ -114,7 +164,15 @@ export const relationsService = {
       const edges: GraphEdgeDto[] = [];
       const center = `case:${caseId}`;
       const caseHref = (id: string) => `/cases/${id}`;
-      nodes.set(center, { key: center, type: 'MATTER', label: matter.caseRef, detail: matter.title, href: caseHref(caseId), restricted: false, status: matter.status });
+      nodes.set(center, {
+        key: center,
+        type: 'MATTER',
+        label: matter.caseRef,
+        detail: matter.title,
+        href: caseHref(caseId),
+        restricted: false,
+        status: matter.status,
+      });
 
       // Linked matters: restricted ones are shown, but only as "restricted".
       const others = links.map((l) => (l.fromCaseId === caseId ? l.toCaseId : l.fromCaseId));
@@ -127,8 +185,23 @@ export const relationsService = {
           nodes.set(
             key,
             dto.case
-              ? { key, type: 'LINKED_MATTER', label: dto.case.caseRef, detail: dto.case.title, href: caseHref(dto.case.id), restricted: false, status: dto.case.status }
-              : { key, type: 'LINKED_MATTER', label: 'Restricted matter', detail: 'You are not assigned to this matter.', href: null, restricted: true },
+              ? {
+                  key,
+                  type: 'LINKED_MATTER',
+                  label: dto.case.caseRef,
+                  detail: dto.case.title,
+                  href: caseHref(dto.case.id),
+                  restricted: false,
+                  status: dto.case.status,
+                }
+              : {
+                  key,
+                  type: 'LINKED_MATTER',
+                  label: 'Restricted matter',
+                  detail: 'You are not assigned to this matter.',
+                  href: null,
+                  restricted: true,
+                },
           );
         }
         edges.push({ from: center, to: key, kind: 'LINK', label: dto.label });
@@ -146,7 +219,15 @@ export const relationsService = {
       for (const [k, p] of parties) {
         const key = `party:${k}`;
         const roles = [...p.roles].join(', ');
-        nodes.set(key, { key, type: 'PARTY', label: p.name, detail: p.ours ? `${roles} · our client` : roles, href: null, restricted: false, ourSide: p.ours });
+        nodes.set(key, {
+          key,
+          type: 'PARTY',
+          label: p.name,
+          detail: p.ours ? `${roles} · our client` : roles,
+          href: null,
+          restricted: false,
+          ourSide: p.ours,
+        });
         edges.push({ from: center, to: key, kind: 'PARTY', label: roles });
       }
 
@@ -154,7 +235,14 @@ export const relationsService = {
         const key = `advocate:${a.lawyerId}`;
         const role = ASSIGNMENT_ROLE_LABELS[a.assignmentRole];
         if (!nodes.has(key)) {
-          nodes.set(key, { key, type: 'ADVOCATE', label: a.lawyer.membership.user.fullName, detail: role, href: `/team/${a.lawyerId}`, restricted: false });
+          nodes.set(key, {
+            key,
+            type: 'ADVOCATE',
+            label: a.lawyer.membership.user.fullName,
+            detail: role,
+            href: `/team/${a.lawyerId}`,
+            restricted: false,
+          });
         }
         edges.push({ from: center, to: key, kind: 'ADVOCATE', label: role });
       }
@@ -205,7 +293,9 @@ export const relationsService = {
       // Shared parties: the same name (EXACT/STRONG) as a party on another matter the caller can open.
       const queries = [...parties].map(([k, p]) => ({ key: `party:${k}`, parts: nameParts(p.name) }));
       const tokens = [...new Set(queries.flatMap((q) => searchTokens(q.parts)))];
-      const candidates = tokens.length ? await relationsRepository.partyCandidates(scope, tokens, caseId, access) : [];
+      const candidates = tokens.length
+        ? await relationsRepository.partyCandidates(scope, tokens, caseId, access)
+        : [];
       const related = new Set<string>();
       let truncated = false;
       const seenEdge = new Set<string>();
@@ -221,7 +311,15 @@ export const relationsService = {
               continue;
             }
             related.add(c.case.id);
-            nodes.set(key, { key, type: 'RELATED_MATTER', label: c.case.caseRef, detail: c.case.title, href: caseHref(c.case.id), restricted: false, status: c.case.status });
+            nodes.set(key, {
+              key,
+              type: 'RELATED_MATTER',
+              label: c.case.caseRef,
+              detail: c.case.title,
+              href: caseHref(c.case.id),
+              restricted: false,
+              status: c.case.status,
+            });
           }
           const edgeKey = `${q.key}|${key}`;
           if (seenEdge.has(edgeKey)) continue;
@@ -243,7 +341,10 @@ export const relationsService = {
           hearings: GRAPH_LIMITS.hearings,
           obligations: GRAPH_LIMITS.obligations,
           relatedMatters: GRAPH_LIMITS.relatedMatters,
-          truncated: truncated || hearings.length >= GRAPH_LIMITS.hearings || obligations.length >= GRAPH_LIMITS.obligations,
+          truncated:
+            truncated ||
+            hearings.length >= GRAPH_LIMITS.hearings ||
+            obligations.length >= GRAPH_LIMITS.obligations,
         },
       };
     }),

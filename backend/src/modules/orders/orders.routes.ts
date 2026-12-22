@@ -8,7 +8,8 @@ const docs = createModuleRouter('/documents', 'Order directions');
 docs.get(
   '/:id/order-proposals',
   {
-    summary: 'Directions and dates found in the extracted text of an order on a matter, each with its page and sentence (nothing is created)',
+    summary:
+      'Directions and dates found in the extracted text of an order on a matter, each with its page and sentence (nothing is created)',
     permission: ['documents:read', 'cases:read'],
     params: idParams,
     query: proposalsQuery,
@@ -20,7 +21,8 @@ const cases = createModuleRouter('/cases', 'Order directions');
 cases.post(
   '/:id/obligations/from-proposals',
   {
-    summary: 'Record the directions the advocate selected and checked as duties on the matter (skips ones already open)',
+    summary:
+      'Record the directions the advocate selected and checked as duties on the matter (skips ones already open)',
     permission: ['cases:read', 'cases:write'],
     params: idParams,
     body: fromProposalsBody,

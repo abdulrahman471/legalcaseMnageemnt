@@ -22,7 +22,15 @@ export interface CaseLinkDto {
   restricted: boolean;
 }
 
-export type GraphNodeType = 'MATTER' | 'LINKED_MATTER' | 'RELATED_MATTER' | 'PARTY' | 'ADVOCATE' | 'HEARING' | 'DOCUMENTS' | 'OBLIGATION';
+export type GraphNodeType =
+  | 'MATTER'
+  | 'LINKED_MATTER'
+  | 'RELATED_MATTER'
+  | 'PARTY'
+  | 'ADVOCATE'
+  | 'HEARING'
+  | 'DOCUMENTS'
+  | 'OBLIGATION';
 
 export interface GraphNodeDto {
   /** Stable key, e.g. "case:<uuid>", "party:<normalised name>". */

@@ -6,11 +6,15 @@ import { ordersService } from './orders.service';
 import type { fromProposalsBody, proposalsQuery } from './orders.validation';
 
 export const ordersController = {
-  proposals: (async ({ params, query }, req, res) => sendOk(res, await ordersService.proposals(actorOf(req), params.id, query))) satisfies RouteHandler<
+  proposals: (async ({ params, query }, req, res) =>
+    sendOk(res, await ordersService.proposals(actorOf(req), params.id, query))) satisfies RouteHandler<
     undefined,
     typeof proposalsQuery,
     typeof idParams
   >,
   createFromProposals: (async ({ params, body }, req, res) =>
-    sendCreated(res, await ordersService.createFromProposals(actorOf(req), params.id, body))) satisfies RouteHandler<typeof fromProposalsBody, undefined, typeof idParams>,
+    sendCreated(
+      res,
+      await ordersService.createFromProposals(actorOf(req), params.id, body),
+    )) satisfies RouteHandler<typeof fromProposalsBody, undefined, typeof idParams>,
 };

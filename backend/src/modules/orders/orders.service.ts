@@ -30,7 +30,8 @@ export const OBLIGATION_KIND_FOR: Record<DirectionKind, ObligationKind> = {
 };
 
 const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
-const sameKey = (title: string, due: string | null) => `${title.trim().toLowerCase().replace(/\s+/g, ' ')}|${due ?? ''}`;
+const sameKey = (title: string, due: string | null) =>
+  `${title.trim().toLowerCase().replace(/\s+/g, ' ')}|${due ?? ''}`;
 
 /** Joins the chunks of each page back into one text, in order. */
 export function pagesOf(chunks: { pageNumber: number; pageIsSection: boolean; text: string }[]): PageText[] {
@@ -48,30 +49,57 @@ export const ordersService = {
     const loaded = await withTenant(actor.auth.organizationId, async (scope) => {
       const doc = await ordersRepository.document(scope, documentId, documentAccessWhere(actor.auth));
       if (!doc) throw notFound('Document');
-      if (!doc.caseId) throw unprocessable('Directions can be extracted only from a document filed on a matter.');
+      if (!doc.caseId)
+        throw unprocessable('Directions can be extracted only from a document filed on a matter.');
       await casesService.assertCaseAccess(scope, actor.auth, doc.caseId);
       const job = await ordersRepository.extraction(scope, doc.id, doc.currentVersion);
       if (!job || job.status !== 'COMPLETED') {
-        throw unprocessable('The text of this document has not been extracted yet. Try again once text extraction has finished.', {
-          extractionStatus: job?.status ?? 'NOT_QUEUED',
-        });
+        throw unprocessable(
+          'The text of this document has not been extracted yet. Try again once text extraction has finished.',
+          {
+            extractionStatus: job?.status ?? 'NOT_QUEUED',
+          },
+        );
       }
-      const [chunks, open] = await Promise.all([ordersRepository.chunks(scope, job.id), ordersRepository.openObligations(scope, doc.caseId)]);
+      const [chunks, open] = await Promise.all([
+        ordersRepository.chunks(scope, job.id),
+        ordersRepository.openObligations(scope, doc.caseId),
+      ]);
       const result = extractDirections(pagesOf(chunks), { orderDate: q.orderDate ?? null });
       await auditService.record(scope, actor, {
         action: 'document.directions_extracted',
         resourceType: 'Document',
         resourceId: doc.id,
-        metadata: { caseId: doc.caseId, versionNumber: doc.currentVersion, proposals: result.proposals.length, orderDateSource: result.orderDate.source },
+        metadata: {
+          caseId: doc.caseId,
+          versionNumber: doc.currentVersion,
+          proposals: result.proposals.length,
+          orderDateSource: result.orderDate.source,
+        },
       });
-      return { doc: { ...doc, caseId: doc.caseId }, job, result, recorded: new Set(open.map((o) => sameKey(o.title, day(o.dueDate)))) };
+      return {
+        doc: { ...doc, caseId: doc.caseId },
+        job,
+        result,
+        recorded: new Set(open.map((o) => sameKey(o.title, day(o.dueDate)))),
+      };
     });
     const { doc, job, result, recorded } = loaded;
     return {
-      document: { id: doc.id, title: doc.title, category: doc.category, caseId: doc.caseId, versionNumber: doc.currentVersion },
+      document: {
+        id: doc.id,
+        title: doc.title,
+        category: doc.category,
+        caseId: doc.caseId,
+        versionNumber: doc.currentVersion,
+      },
       extraction: { status: job.status, pageCount: job.pageCount },
       orderDate: result.orderDate,
-      proposals: result.proposals.map((p) => ({ ...p, obligationKind: OBLIGATION_KIND_FOR[p.kind], alreadyRecorded: recorded.has(sameKey(p.title, p.dueDate)) })),
+      proposals: result.proposals.map((p) => ({
+        ...p,
+        obligationKind: OBLIGATION_KIND_FOR[p.kind],
+        alreadyRecorded: recorded.has(sameKey(p.title, p.dueDate)),
+      })),
       disclaimer: ORDER_DISCLAIMER,
     };
   },
@@ -82,14 +110,20 @@ export const ordersService = {
       const doc = await ordersRepository.document(scope, body.documentId, documentAccessWhere(actor.auth));
       // The order must be a document of this matter that the caller may open.
       if (!doc || doc.caseId !== caseId) throw notFound('Document');
-      const recorded = new Set((await ordersRepository.openObligations(scope, caseId)).map((o) => sameKey(o.title, day(o.dueDate))));
+      const recorded = new Set(
+        (await ordersRepository.openObligations(scope, caseId)).map((o) => sameKey(o.title, day(o.dueDate))),
+      );
       const inRequest = new Set<string>();
       const out: CreatedFromProposalsDto = { created: [], skipped: [] };
       for (const item of body.items) {
         const due = day(item.dueDate);
         const key = sameKey(item.title, due);
         if (recorded.has(key) || inRequest.has(key)) {
-          out.skipped.push({ title: item.title, dueDate: due, reason: recorded.has(key) ? 'ALREADY_RECORDED' : 'REPEATED_IN_REQUEST' });
+          out.skipped.push({
+            title: item.title,
+            dueDate: due,
+            reason: recorded.has(key) ? 'ALREADY_RECORDED' : 'REPEATED_IN_REQUEST',
+          });
           continue;
         }
         inRequest.add(key);

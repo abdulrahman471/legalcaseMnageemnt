@@ -14,6 +14,7 @@ import { api, ApiError, downloadFile, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useUrlFilters } from '@/lib/url-state';
 import { formatBytes, formatDate, formatDateTime } from '@/lib/utils';
+import { OrderDirectionsPanel } from '@/features/orders/OrderDirections';
 import { useDeletedDocuments, useDocument, useDocuments, useDocumentVersions, type DeletedDocument, type DocumentDetail, type LegalDocument } from './api';
 import { UploadDocumentDialog, UploadVersionDialog, useInvalidateDocuments, VISIBILITY_HINT } from './DocumentDialogs';
 
@@ -286,6 +287,7 @@ function DocumentView({ d }: { d: DocumentDetail }) {
   const navigate = useNavigate();
   const invalidate = useInvalidateDocuments();
   const download = useDownload();
+  const { can } = useAuth();
   const [dialog, setDialog] = useState<'edit' | 'delete' | 'version' | null>(null);
   const remove = useMutation({
     mutationFn: () => api.delete(`/documents/${d.id}`),
@@ -400,6 +402,8 @@ function DocumentView({ d }: { d: DocumentDetail }) {
         </Card>
 
         <VersionHistory d={d} />
+
+        {d.case && can('cases:read') ? <OrderDirectionsPanel documentId={d.id} caseId={d.case.id} writable={can('cases:write')} /> : null}
 
         <Card className="lg:col-span-3">
           <CardHeader>

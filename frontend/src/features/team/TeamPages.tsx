@@ -19,6 +19,7 @@ import { useAuth } from '@/lib/auth';
 import { applyServerErrors, optionalNumber } from '@/lib/forms';
 import { useUrlFilters } from '@/lib/url-state';
 import { cn, formatDate, formatDateTime } from '@/lib/utils';
+import { WorkloadView } from '@/features/insights/Workload';
 import { useMembers } from '@/features/settings/api';
 import { useLawyer, useLawyers, useStaff, type Lawyer, type LawyerDetail } from './api';
 import { HandoverDialog } from './HandoverDialog';
@@ -59,7 +60,9 @@ function Capacity({ l }: { l: Lawyer }) {
 export function TeamPage() {
   const navigate = useNavigate();
   const { values, set } = useUrlFilters(['tab', 'search', 'availability', 'inactive', 'add'] as const);
-  const tab = values.tab === 'staff' ? 'staff' : 'advocates';
+  const { can } = useAuth();
+  const showWorkload = can('cases:read');
+  const tab = values.tab === 'staff' ? 'staff' : values.tab === 'workload' && showWorkload ? 'workload' : 'advocates';
   const lawyers = useLawyers({ search: values.search || undefined, availabilityStatus: values.availability || undefined, includeInactive: values.inactive === '1' || undefined });
   const staff = useStaff(values.inactive === '1');
   const staffRows = (staff.data ?? []).filter((s) => !values.search || `${s.fullName} ${s.designation} ${s.email}`.toLowerCase().includes(values.search.toLowerCase()));
@@ -77,23 +80,28 @@ export function TeamPage() {
           </Can>
         }
       />
-      <Tabs value={tab} onValueChange={(v) => set({ tab: v === 'staff' ? 'staff' : null })}>
+      <Tabs value={tab} onValueChange={(v) => set({ tab: v === 'advocates' ? null : v })}>
         <Card>
           <div className="flex flex-col gap-3 border-b p-3 lg:flex-row lg:items-center">
             <TabsList>
               <TabsTrigger value="advocates">Advocates</TabsTrigger>
               <TabsTrigger value="staff">Staff</TabsTrigger>
+              {showWorkload ? <TabsTrigger value="workload">Workload</TabsTrigger> : null}
             </TabsList>
-            <SearchInput value={values.search} onChange={(v) => set({ search: v })} placeholder="Name, email or designation" className="lg:max-w-xs lg:flex-1" />
-            {tab === 'advocates' ? (
-              <Select aria-label="Availability" value={values.availability} onChange={(e) => set({ availability: e.target.value })} className="sm:w-40">
-                <EnumOptions labels={LAWYER_AVAILABILITY_LABELS} placeholder="Any availability" />
-              </Select>
-            ) : null}
-            <label className="flex items-center gap-2 text-sm whitespace-nowrap lg:ml-auto">
-              <Checkbox checked={values.inactive === '1'} onChange={(e) => set({ inactive: e.target.checked ? '1' : null })} />
-              Include former members
-            </label>
+            {tab === 'workload' ? null : (
+              <>
+                <SearchInput value={values.search} onChange={(v) => set({ search: v })} placeholder="Name, email or designation" className="lg:max-w-xs lg:flex-1" />
+                {tab === 'advocates' ? (
+                  <Select aria-label="Availability" value={values.availability} onChange={(e) => set({ availability: e.target.value })} className="sm:w-40">
+                    <EnumOptions labels={LAWYER_AVAILABILITY_LABELS} placeholder="Any availability" />
+                  </Select>
+                ) : null}
+                <label className="flex items-center gap-2 text-sm whitespace-nowrap lg:ml-auto">
+                  <Checkbox checked={values.inactive === '1'} onChange={(e) => set({ inactive: e.target.checked ? '1' : null })} />
+                  Include former members
+                </label>
+              </>
+            )}
           </div>
           <TabsContent value="advocates" className="pt-0">
             {lawyers.isPending ? (
@@ -158,6 +166,11 @@ export function TeamPage() {
               </Table>
             )}
           </TabsContent>
+          {showWorkload ? (
+            <TabsContent value="workload" className="pt-0">
+              <WorkloadView />
+            </TabsContent>
+          ) : null}
           <TabsContent value="staff" className="pt-0">
             {staff.isPending ? (
               <LoadingRows rows={4} />

@@ -21,7 +21,7 @@ import {
   type CaseStatus,
   type CourtReferenceType,
 } from '@lexflow/shared';
-import { AlertTriangle, Archive, ArchiveRestore, CalendarPlus, Check, Copy, Download, ExternalLink, FilePlus2, Gavel, ListPlus, Pencil, Pin, PinOff, Plus, Reply, ScanSearch, Sparkles, Trash2, UserPlus } from 'lucide-react';
+import { AlertTriangle, Archive, ArchiveRestore, CalendarPlus, Check, Copy, Download, ExternalLink, FilePlus2, Gavel, ListPlus, Network, Pencil, Pin, PinOff, Plus, Reply, ScanSearch, Sparkles, Trash2, UserPlus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { Link, useParams, useSearchParams } from 'react-router';
@@ -39,7 +39,9 @@ import { MatterBillingTab } from '@/features/billing/MatterBillingTab';
 import { ObligationsTab } from '@/features/compliance/ObligationsTab';
 import { InlineConflictCheck } from '@/features/conflicts/InlineConflictCheck';
 import { MatterIntelligence } from '@/features/intelligence/MatterIntelligence';
+import { JourneyCard } from '@/features/insights/Journey';
 import { NeedsAttention } from '@/features/insights/NeedsAttention';
+import { CaseGraphTab } from '@/features/relations/CaseGraph';
 import { api, downloadFile, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { applyServerErrors } from '@/lib/forms';
@@ -169,6 +171,9 @@ function CaseWorkspace({ c }: { c: CaseDetail }) {
             {canAny('time:write', 'billing:read') ? <TabsTrigger value="billing">Billing</TabsTrigger> : null}
             <TabsTrigger value="notes">Notes · {c.counts.notes}</TabsTrigger>
             <TabsTrigger value="timeline">Timeline</TabsTrigger>
+            <TabsTrigger value="graph">
+              <Network className="size-3.5" /> Graph
+            </TabsTrigger>
             <TabsTrigger value="intelligence">
               <ScanSearch className="size-3.5" /> Intelligence
             </TabsTrigger>
@@ -179,6 +184,7 @@ function CaseWorkspace({ c }: { c: CaseDetail }) {
         </div>
         <TabsContent value="overview">
           <NeedsAttention caseId={c.id} className="mb-4" />
+          <JourneyCard caseId={c.id} className="mb-4" />
           <Overview c={c} writable={writable} />
         </TabsContent>
         <TabsContent value="parties">
@@ -206,6 +212,9 @@ function CaseWorkspace({ c }: { c: CaseDetail }) {
         </TabsContent>
         <TabsContent value="timeline">
           <TimelineTab caseId={c.id} />
+        </TabsContent>
+        <TabsContent value="graph">
+          <CaseGraphTab caseId={c.id} writable={!archived} />
         </TabsContent>
         <TabsContent value="intelligence">
           <MatterIntelligence caseId={c.id} writable={!archived} />
