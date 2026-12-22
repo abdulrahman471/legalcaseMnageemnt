@@ -1,7 +1,7 @@
-# LEXFLOW — Master implementation matrix (207 requirements)
+# LEXFLOW — Master implementation matrix (227 requirements)
 
 **Date:** 2026-12-22 · **Code measured:** commit `b4024ff` on `feat/release-1-mvp` (clean tree; paused billing work stashed, not counted).
-**Denominator:** the 207 requirements of the LEXFLOW Master Development Blueprint. Each row has exactly one status.
+**Denominator:** the 227 requirements of the LEXFLOW Master Development Blueprint (1–207, plus 208–227 added in the master execution programme). Each row has exactly one status.
 
 **Status rules.**
 - *Implemented and verified* means the code exists AND an automated test that was run today covers its core. Minor gaps are named in the row.
@@ -10,20 +10,20 @@
 
 **Generated** from a single table, so the counts are computed from the rows.
 
-## Totals (of 207)
+## Totals (of 227)
 
 | Status | Count |
 |---|---|
 | Implemented and verified | 14 |
 | Implemented, unverified | 9 |
-| Partially implemented | 49 |
+| Partially implemented | 55 |
 | Implemented but broken | 1 |
-| Not implemented | 115 |
+| Not implemented | 128 |
 | Blocked (external) | 14 |
-| Not currently justified | 5 |
-| **Total** | **207** |
+| Not currently justified | 6 |
+| **Total** | **227** |
 
-Priority counts of the rows not yet verified: P0 3 · P1 58 · P2 69 · P3 51 · P4 12.
+Priority counts of the rows not yet verified: P0 3 · P1 63 · P2 79 · P3 52 · P4 16.
 
 ## By group
 
@@ -47,6 +47,7 @@ Priority counts of the rows not yet verified: P0 3 · P1 58 · P2 69 · P3 51 ·
 | 16. Mobile, accessibility & UX | 0 | 3 | 1 | 0 | 5 | 0 | 0 |
 | 17. Engineering quality, DevSecOps & reliability | 1 | 1 | 10 | 1 | 3 | 1 | 0 |
 | 18. Customer readiness & launch | 0 | 0 | 1 | 0 | 7 | 1 | 1 |
+| 19. Continuity, governance & platform hygiene (added 208–227) | 0 | 0 | 6 | 0 | 13 | 0 | 1 |
 
 Priorities: **P0** fix and secure what exists · **P1** essential legal workflows (LEXFLOW 1.0) · **P2** premium AI, litigation, automation · **P3** enterprise and specialist editions · **P4** commercial launch and expansion.
 
@@ -346,4 +347,29 @@ Priorities: **P0** fix and secure what exists · **P1** essential legal workflow
 | 205 | Product usage analytics | Not implemented | P4 | — |
 | 206 | Release notes & change management | Not implemented | P4 | No CHANGELOG |
 | 207 | Pilot & user acceptance testing | Blocked (external) | P1 | Needs real advocates and authorised data |
+
+## 19. Continuity, governance & platform hygiene (added 208–227)
+
+| # | Requirement | Status | Priority | Evidence / gap |
+|---|---|---|---|---|
+| 208 | Business continuity plan | Not implemented | P1 | — |
+| 209 | Vendor & third-party risk management | Partially implemented | P2 | `docs/API_CREDENTIAL_REGISTER.md` and integration flags list each provider; no risk assessments |
+| 210 | Formal change advisory process | Not implemented | P4 | Single developer today |
+| 211 | Legal data source licensing registry | Not implemented | P2 | Needed before any research source (57) |
+| 212 | Court data quality monitoring | Not implemented | P2 | Depends on imports (28, 153) |
+| 213 | Data reconciliation engine | Not implemented | P2 | Depends on imports (28, 162) |
+| 214 | Billing dispute management | Not implemented | P2 | Depends on billing (106) |
+| 215 | Customer service health dashboard | Not implemented | P4 | — |
+| 216 | Release compatibility management | Partially implemented | P1 | Versioned `/api/v1`, OpenAPI export, forward-only migrations with rollback notes; no compatibility checks |
+| 217 | Product experimentation framework | Not currently justified | P4 | Not needed for 1.0 |
+| 218 | AI red-team evaluation | Partially implemented | P2 | Injection and redaction tests (`ai-text-safety.test.ts`, `intelligence.test.ts`); no adversarial eval set |
+| 219 | Legal template approval governance | Not implemented | P2 | Depends on template library (47) |
+| 220 | Business continuity simulation | Not implemented | P2 | — |
+| 221 | Customer offboarding workflow | Partially implemented | P1 | Owner JSON export and member deactivation (`account-lifecycle.test.ts`); no firm-level offboarding |
+| 222 | Tenant usage isolation & quotas | Partially implemented | P2 | Per-user/IP rate limits; no per-firm quotas |
+| 223 | Search relevance evaluation | Not implemented | P2 | — |
+| 224 | Accessibility regression automation | Not implemented | P1 | No axe/a11y checks in CI |
+| 225 | Regional legal configuration packs | Not implemented | P3 | — |
+| 226 | Product entitlement audit | Not implemented | P4 | Depends on plans (140, 203) |
+| 227 | Long-term technical debt register | Partially implemented | P1 | `docs/audit/LEXFLOW_REMAINING_GAPS.md` (defects and debt); no architecture-risk section |
 

@@ -5,7 +5,7 @@
 **Scope.** The whole repository against the 207-requirement Master Development Blueprint. No source code was changed during the audit. Unfinished billing work was moved to a git stash first, with a patch copy outside the repository, so it is neither measured nor lost.
 
 **Companion files:**
-- [MASTER_IMPLEMENTATION_MATRIX.md](MASTER_IMPLEMENTATION_MATRIX.md): every requirement, with evidence.
+- [MASTER_IMPLEMENTATION_MATRIX.md](../MASTER_IMPLEMENTATION_MATRIX.md): every requirement, with evidence.
 - [SECURITY_FINDINGS.md](SECURITY_FINDINGS.md)
 - [MIGRATION_STATUS.md](MIGRATION_STATUS.md)
 - [TEST_EXECUTION_REPORT.md](TEST_EXECUTION_REPORT.md)
@@ -25,6 +25,8 @@ A working, well-tested **litigation practice core** for Indian firms, on a stron
 **Verdict:** suitable for an internal demo on synthetic data. Not ready for a pilot with real client data.
 
 ## 2. Measured against the 207 requirements
+
+> Superseded by the 227-requirement count in [../MASTER_PROJECT_STATUS.md](../MASTER_PROJECT_STATUS.md). Rows 1–207 are unchanged.
 
 Denominator: 207. Each requirement has exactly one status; evidence is in the matrix.
 

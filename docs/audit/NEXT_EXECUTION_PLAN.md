@@ -33,4 +33,4 @@ Load test, frontend unit tests, cross-browser and mobile E2E, a restore drill on
 
 ## How each round reports
 
-Files changed, migrations, commands with exact results, review-agent findings, updated rows in [MASTER_IMPLEMENTATION_MATRIX.md](MASTER_IMPLEMENTATION_MATRIX.md), then commit and push.
+Files changed, migrations, commands with exact results, review-agent findings, updated rows in [MASTER_IMPLEMENTATION_MATRIX.md](../MASTER_IMPLEMENTATION_MATRIX.md), then commit and push.
