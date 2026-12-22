@@ -80,6 +80,48 @@ async function load(scope: TenantScope, auth: MemberAuth, id: string, write = fa
   return o;
 }
 
+/**
+ * Records a duty on a matter inside the caller's transaction, with every rule of the register (write
+ * access, hearing and owner on the matter, due date not before the order), the timeline, the audit and
+ * the owner's notification. Used by the create route and by order-to-deadline proposals.
+ */
+export async function createObligationInScope(scope: TenantScope, actor: Actor, caseId: string, body: CreateObligationBody): Promise<ObligationDto> {
+  const ref = await casesService.assertCaseAccess(scope, actor.auth, caseId, { write: true });
+  await assertHearing(scope, body.hearingId, caseId);
+  await assertOwner(scope, body.ownerId, caseId);
+  if (body.directedOn && body.dueDate && body.dueDate < body.directedOn) {
+    throw unprocessable('The due date is before the date of the order', [{ path: 'dueDate', message: 'Before the order date' }]);
+  }
+  const o = await obligationsRepository.create(scope, {
+    caseId,
+    kind: body.kind,
+    title: body.title,
+    details: body.details ?? null,
+    reference: body.reference ?? null,
+    hearingId: body.hearingId ?? null,
+    directedOn: body.directedOn ?? null,
+    dueDate: body.dueDate ?? null,
+    ownerId: body.ownerId ?? null,
+    createdById: actor.auth.userId,
+  });
+  await casesService.recordEvent(scope, actor.auth.userId, caseId, 'OBLIGATION_ADDED', `${OBLIGATION_KIND_LABELS[o.kind]}: ${o.title}`.slice(0, 300), {
+    obligationId: o.id,
+    kind: o.kind,
+    dueDate: day(o.dueDate),
+  });
+  await auditService.record(scope, actor, { action: 'obligation.create', resourceType: 'Obligation', resourceId: o.id, after: o });
+  if (o.ownerId) {
+    await notificationsService.notify(scope, actor.auth.userId, {
+      userId: o.ownerId,
+      type: 'OBLIGATION_ASSIGNED',
+      title: `${OBLIGATION_KIND_LABELS[o.kind]} assigned to you`,
+      body: `${ref.caseRef}: ${o.title}`.slice(0, 300),
+      link: `/cases/${caseId}?tab=compliance`,
+    });
+  }
+  return toDto(o, istToday(), await visibleEvidence(scope, actor.auth, [o]));
+}
+
 export const obligationsService = {
   /** Firm register: every open duty on matters the member can open. */
   list: (actor: Actor, q: ListObligationsQuery) =>
@@ -106,42 +148,7 @@ export const obligationsService = {
     }),
 
   create: (actor: Actor, caseId: string, body: CreateObligationBody) =>
-    withTenant(actor.auth.organizationId, async (scope) => {
-      const ref = await casesService.assertCaseAccess(scope, actor.auth, caseId, { write: true });
-      await assertHearing(scope, body.hearingId, caseId);
-      await assertOwner(scope, body.ownerId, caseId);
-      if (body.directedOn && body.dueDate && body.dueDate < body.directedOn) {
-        throw unprocessable('The due date is before the date of the order', [{ path: 'dueDate', message: 'Before the order date' }]);
-      }
-      const o = await obligationsRepository.create(scope, {
-        caseId,
-        kind: body.kind,
-        title: body.title,
-        details: body.details ?? null,
-        reference: body.reference ?? null,
-        hearingId: body.hearingId ?? null,
-        directedOn: body.directedOn ?? null,
-        dueDate: body.dueDate ?? null,
-        ownerId: body.ownerId ?? null,
-        createdById: actor.auth.userId,
-      });
-      await casesService.recordEvent(scope, actor.auth.userId, caseId, 'OBLIGATION_ADDED', `${OBLIGATION_KIND_LABELS[o.kind]}: ${o.title}`.slice(0, 300), {
-        obligationId: o.id,
-        kind: o.kind,
-        dueDate: day(o.dueDate),
-      });
-      await auditService.record(scope, actor, { action: 'obligation.create', resourceType: 'Obligation', resourceId: o.id, after: o });
-      if (o.ownerId) {
-        await notificationsService.notify(scope, actor.auth.userId, {
-          userId: o.ownerId,
-          type: 'OBLIGATION_ASSIGNED',
-          title: `${OBLIGATION_KIND_LABELS[o.kind]} assigned to you`,
-          body: `${ref.caseRef}: ${o.title}`.slice(0, 300),
-          link: `/cases/${caseId}?tab=compliance`,
-        });
-      }
-      return toDto(o, istToday(), await visibleEvidence(scope, actor.auth, [o]));
-    }),
+    withTenant(actor.auth.organizationId, (scope) => createObligationInScope(scope, actor, caseId, body)),
 
   update: (actor: Actor, id: string, body: UpdateObligationBody) =>
     withTenant(actor.auth.organizationId, async (scope) => {

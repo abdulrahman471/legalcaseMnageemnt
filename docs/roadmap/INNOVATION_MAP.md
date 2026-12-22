@@ -18,6 +18,18 @@ _Last updated 2026-12-23. Status is shown only where there is evidence for it: c
 
 We copy no project code.
 
+## Build order (chosen 23 Dec 2026, owner-delegated)
+
+The aim is one platform that combines the strongest workflows from the research. Each idea is built on the firm's own record, so it needs no outside credentials.
+
+1. **Batch 1 (done).** Billing and GST, conflict check, hearing readiness, document integrity.
+2. **Batch 2 (building).** Case relationship graph, deadlines proposed from orders, case journey, workload intelligence.
+3. **Batch 3 (next).**
+   - Practice command centre: one risk radar per matter, combining readiness, overdue obligations, unbilled work, stale matters and conflicts.
+   - Approvals inbox: one place for every item a human must approve.
+   - Rules-based automation, run in-process with no new infrastructure. Every rule is audited and always asks for approval before anything is sent outside the firm.
+4. **Later.** These need licences, credentials or an approved evaluation set; see the Planned rows below.
+
 ## Flagship 1: Case Intelligence Graph
 
 | Idea (source) | LEXFLOW status |
