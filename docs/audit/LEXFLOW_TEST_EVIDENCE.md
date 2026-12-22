@@ -17,7 +17,7 @@ Run after the last code change: migrations `20261223120000_obligations` and `202
 | 7 | Migrations | `lexflow_test`, `lexflow_preview` | both new migrations applied; **not** applied to `lexflow_db` |
 | 8 | Full E2E (Edge) | `lexflow_preview` (guarded) | **16/16 passed** (3.5 min), including the new `compliance.spec.ts` |
 
-Reviews: `tenant-isolation-reviewer` found one P1 (a proof document's title shown to members who cannot open it) and two P3s; all are fixed and tested. `migration-reviewer` passed the first migration as safe and raised P3 items, which the hardening migration implements. A second `migration-reviewer` run on the hardening migration **stopped on the usage limit before it reported**. The hardening migration was instead checked by hand: it only drops and recreates one index, adds grants and two CHECKs that the API already enforces, and the diff shows no drift.
+Reviews: `tenant-isolation-reviewer` found one P1 (a proof document's title shown to members who cannot open it) and two P3s; all are fixed and tested. `migration-reviewer` passed the first migration as safe and raised P3 items, which the hardening migration implements. A second `migration-reviewer` run on the hardening migration first stopped on the usage limit; it was resumed and reported **no P0–P2** findings. Its one P3 (two simultaneous edits could hit a CHECK and get a 500 instead of a 422) is fixed: an update now locks the obligation row first (`obligations.repository.ts` `lockForUpdate`). `obligations.test.ts` 7/7 and `tsc` re-run after the fix.
 
 ## 0. Final runs after the remediation and document-intelligence phase
 

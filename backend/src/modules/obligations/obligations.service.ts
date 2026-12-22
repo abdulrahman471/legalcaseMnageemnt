@@ -71,6 +71,8 @@ async function assertHearing(scope: TenantScope, hearingId: string | null | unde
 }
 
 async function load(scope: TenantScope, auth: MemberAuth, id: string, write = false) {
+  // A write locks the row first: concurrent edits see each other's result and get a 422, not a CHECK error.
+  if (write) await obligationsRepository.lockForUpdate(scope, id);
   const o = await obligationsRepository.findById(scope, id);
   if (!o) throw notFound('Obligation');
   // Same rule as the matter: unknown, foreign and inaccessible look alike (404); archived is read-only.

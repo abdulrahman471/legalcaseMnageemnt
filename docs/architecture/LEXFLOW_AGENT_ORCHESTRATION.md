@@ -8,7 +8,7 @@ How AI coding agents are used on this repository. It combines the agent capabili
 |---|---|---|---|---|
 | Main session (Claude Code) | orchestrator | read/write, shell | Plans, edits code, runs tests, writes docs | yes |
 | `tenant-isolation-reviewer` | project (`.claude/agents/`) | read-only + shell | Multi-tenant, RBAC and exposure review after backend changes | yes ×5: P0 fixes; phase-2 blockers; document intelligence; follow-up; obligation register (1 P1, 2 P3, all fixed). All findings fixed or registered (INT-SPLIT, INT-STALE-RACE, DOC-ORPHAN) |
-| `migration-reviewer` | project | read-only + shell | Safety review of `backend/prisma` migrations | yes ×4 (+1 cut off): 180000/180100; 090000/090100; 090200 (found the FIFO "fair" claim and the lock-order window; both fixed); 120000 obligations (safe, P3 items now in 120100). The run on 120100 stopped on the usage limit before reporting |
+| `migration-reviewer` | project | read-only + shell | Safety review of `backend/prisma` migrations | yes ×5: 180000/180100; 090000/090100; 090200 (found the FIFO "fair" claim and the lock-order window; both fixed); 120000 obligations (safe, P3 items now in 120100). 120100 hardening (resumed after a usage-limit stop: safe; P3 concurrent-edit 500 fixed with a row lock) |
 | `ai-safety-reviewer` | project | read-only + shell | Matter assistant minimisation, injection, citations, audit | yes: document Q&A (injection tags, redaction, figures, consent text); findings fixed or registered (INT-OTHER-NAMES) |
 | `integration-reviewer` | project | read-only + shell | Providers, configuration, secrets | no |
 | `docs-sync-checker` | project | read-only + shell | Docs vs code before "done" | no |

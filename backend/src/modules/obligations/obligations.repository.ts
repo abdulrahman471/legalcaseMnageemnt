@@ -55,6 +55,8 @@ export const obligationsRepository = {
     return { open, overdue, dueThisWeek };
   },
 
+  /** Row lock for the rest of the transaction, so two edits are applied one after the other. */
+  lockForUpdate: (scope: TenantScope, id: string) => scope.db.$queryRaw`SELECT 1 FROM "obligations" WHERE "id" = ${id}::uuid FOR UPDATE`,
   findById: (scope: TenantScope, id: string) =>
     scope.db.obligation.findFirst({ where: { id, organizationId: scope.organizationId }, include: obligationInclude }),
 
