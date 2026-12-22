@@ -8,10 +8,10 @@
 
 | # | Item | Status | Evidence / blocker |
 |---|---|---|---|
-| 1 | Backend tests pass | VERIFIED_COMPLETE | 263 passed, 6 skipped (live S3) |
+| 1 | Backend tests pass | VERIFIED_COMPLETE | 270 passed, 6 skipped (live S3) |
 | 2 | Lint and typecheck clean | VERIFIED_COMPLETE | 0 errors; both `tsc` exit 0 |
 | 3 | Frontend production build | VERIFIED_COMPLETE | exit 0 |
-| 4 | Browser E2E of core journeys | VERIFIED_COMPLETE (Edge, desktop) | 15/15 incl. matter intelligence; mobile and other browsers not run |
+| 4 | Browser E2E of core journeys | VERIFIED_COMPLETE (Edge, desktop) | 16/16 incl. matter intelligence and compliance; mobile and other browsers not run |
 | 5 | Tenant isolation (API + RLS) | VERIFIED_COMPLETE | tenant-isolation, database-security (every `organizationId` table forced RLS) |
 | 6 | Role and permission enforcement | VERIFIED_COMPLETE for Release 1 roles | rbac, privilege-escalation; policy decisions PERM-D1/D2 await confirmation |
 | 7 | Authentication hardening | PARTIALLY_IMPLEMENTED | Lockout, rate limits, rotation, email verification with grace period (AUTH-10 fixed); no MFA (AUTH-12) |

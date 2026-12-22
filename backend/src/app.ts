@@ -22,6 +22,7 @@ import { hearingsRouter } from './modules/hearings/hearings.routes';
 import { insightsRouter } from './modules/insights/insights.routes';
 import { lawyersRouter } from './modules/lawyers/lawyers.routes';
 import { caseNotesRouter, notesRouter } from './modules/notes/notes.routes';
+import { caseObligationsRouter, obligationsRouter } from './modules/obligations/obligations.routes';
 import { notificationsRouter } from './modules/notifications/notifications.routes';
 import { organizationsRouter } from './modules/organizations/organizations.routes';
 import { rolesRouter } from './modules/roles/roles.routes';
@@ -98,6 +99,8 @@ export function createApp(): Express {
   api.use('/cases', casesRouter);
   api.use('/cases', caseNotesRouter);
   api.use('/notes', notesRouter);
+  api.use('/cases', caseObligationsRouter);
+  api.use('/obligations', obligationsRouter);
   api.use('/hearings', hearingsRouter);
   api.use('/documents', documentsRouter);
   api.use('/tasks', tasksRouter);

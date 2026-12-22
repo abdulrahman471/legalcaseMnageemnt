@@ -108,6 +108,9 @@ Built in this phase (see `docs/architecture/DOCUMENT_INTELLIGENCE.md`). Reviewed
 | ORG-02 | P2 | No onboarding wizard | NOT_IMPLEMENTED |
 | COURT-HOL | P1 | No court holiday/working-day calendar | NOT_IMPLEMENTED (R2 backlog) |
 | OPENAPI | P3 | `docs/api/openapi.json` missing `/ai/*`, `/insights` | VERIFIED_COMPLETE (regenerated 2026-12-22: 130 operations) |
+| OBL-EVID-01 | P1 | Obligation register showed a proof document's title to members who cannot open it (private or deleted) | VERIFIED_COMPLETE: returned as `evidenceDocument: null, evidenceRestricted: true` (`obligations.service.ts`, test "private proof") |
+| OBL-PERM-01 | P3 | Proof could be attached without `documents:read`; an owner without `cases:write` could be assigned | VERIFIED_COMPLETE: 403 and 422 (`obligations.test.ts`) |
+| OBL-DB-01 | P3 | Status index unusable under RLS; implicit grants; two rules only in the API; re-stamp on complied → waived | VERIFIED_COMPLETE: migration `20261223120100_obligations_hardening`, service re-stamp, CHECK assertions in `obligations.test.ts`. Second migration review cut off by the usage limit; checked by hand |
 
 ## D. Future release (roadmap), not defects
 

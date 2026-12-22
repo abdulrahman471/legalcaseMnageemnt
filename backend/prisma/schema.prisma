@@ -203,6 +203,9 @@ model User {
   auditLogs           AuditLog[]
   clientsCreated      Client[]                 @relation("ClientCreatedBy")
   caseAssignmentsMade CaseLawyer[]             @relation("CaseLawyerAssignedBy")
+  obligationsOwned    Obligation[]             @relation("ObligationOwner")
+  obligationsResolved Obligation[]             @relation("ObligationResolver")
+  obligationsCreated  Obligation[]             @relation("ObligationCreator")
 
   @@map("users")
 }
@@ -318,6 +321,7 @@ model Organization {
   taskComments        TaskComment[]
   notifications       Notification[]
   auditLogs           AuditLog[]
+  obligations         Obligation[]
 
   @@index([isActive])
   @@map("organizations")
@@ -625,6 +629,7 @@ model Case {
   documents       Document[]
   aiOutputs       AiOutput[]
   tasks           Task[]
+  obligations     Obligation[]
 
   @@unique([organizationId, caseRef])
   @@unique([organizationId, id])
@@ -780,6 +785,7 @@ model Hearing {
   followUps       Hearing[]            @relation("HearingChain")
   createdBy       User?                @relation("HearingCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   participants    HearingParticipant[]
+  obligations     Obligation[]
 
   @@unique([organizationId, id])
   @@index([organizationId, startAt])
@@ -838,6 +844,7 @@ model Document {
   accessLogs   DocumentAccessLog[]
   extractions  DocumentExtraction[]
   chunks       DocumentChunk[]
+  obligations  Obligation[]
 
   @@unique([organizationId, id])
   @@index([organizationId, caseId, category])
@@ -1126,4 +1133,66 @@ model AiOutput {
 
   @@index([organizationId, caseId, createdAt])
   @@map("ai_outputs")
+}
+
+// -------------------------------------------------------------------------------------------------
+// Obligations (roadmap 53/54/55/57/60): a dated duty arising on a matter (a court direction, a
+// registry objection, service of process, a certified copy, a filing) with an owner, evidence and
+// a recorded resolution. One generic table instead of one per kind (EXTENDED_CAPABILITIES_51_110).
+// -------------------------------------------------------------------------------------------------
+enum ObligationKind {
+  COURT_DIRECTION
+  REGISTRY_OBJECTION
+  SERVICE_OF_PROCESS
+  CERTIFIED_COPY
+  FILING
+  OTHER
+}
+
+enum ObligationStatus {
+  OPEN
+  IN_PROGRESS
+  COMPLIED
+  WAIVED
+}
+
+model Obligation {
+  id                 String           @id @default(uuid()) @db.Uuid
+  organizationId     String           @db.Uuid
+  caseId             String           @db.Uuid
+  /// The hearing whose order gave the direction, when there is one.
+  hearingId          String?          @db.Uuid
+  kind               ObligationKind
+  title              String           @db.VarChar(300)
+  details            String?          @db.VarChar(4000)
+  /// Diary, objection, filing or process number given by the court or registry.
+  reference          String?          @db.VarChar(100)
+  /// Date of the order, objection or issue.
+  directedOn         DateTime?        @db.Date
+  dueDate            DateTime?        @db.Date
+  ownerId            String?          @db.Uuid
+  status             ObligationStatus @default(OPEN)
+  resolutionNote     String?          @db.VarChar(2000)
+  evidenceDocumentId String?          @db.Uuid
+  resolvedAt         DateTime?
+  resolvedById       String?          @db.Uuid
+  createdById        String           @db.Uuid
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  case             Case         @relation(fields: [organizationId, caseId], references: [organizationId, id], onDelete: Restrict)
+  hearing          Hearing?     @relation(fields: [organizationId, hearingId], references: [organizationId, id], onDelete: Restrict)
+  evidenceDocument Document?    @relation(fields: [organizationId, evidenceDocumentId], references: [organizationId, id], onDelete: Restrict)
+  owner            User?        @relation("ObligationOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  resolvedBy       User?        @relation("ObligationResolver", fields: [resolvedById], references: [id], onDelete: Restrict)
+  createdBy        User         @relation("ObligationCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  // (organizationId, dueDate): status is an enum, and enum comparison is not leakproof under RLS,
+  // so a status column in the index could not be used (migration 20261223120100).
+  @@index([organizationId, dueDate])
+  @@index([organizationId, caseId])
+  @@index([organizationId, ownerId])
+  @@map("obligations")
 }

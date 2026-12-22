@@ -4,6 +4,7 @@ import { withTenant } from '../../shared/db/prisma';
 import { formatIstDateTime } from '../../shared/format';
 import { can, type Actor } from '../../shared/http/context';
 import { caseAccessWhere, casesService } from '../cases/cases.service';
+import { istToday } from '../obligations/obligations.service';
 import { taskAccessWhere } from '../tasks/tasks.service';
 import { insightsRepository, LINK_LIMIT, type InsightHearingRow } from './insights.repository';
 import type { InsightDto, InsightLink, InsightsDto, InsightSeverity } from './insights.types';
@@ -151,6 +152,25 @@ export const insightsService = {
           })),
         });
       }
+
+      // Court directions and registry objections past their date (roadmap 54/60). Any overdue court
+      // obligation is high: missing one can cost the matter (costs, dismissal, contempt).
+      const overdueObligations = await insightsRepository.overdueObligations(scope, caseWhere, istToday(now));
+      push({
+        code: 'OBLIGATION_OVERDUE',
+        severity: 'high',
+        title: 'Court obligations overdue',
+        detail: 'Directions, registry objections or other duties past their due date. Comply, record why they are waived, or re-date them on the matter.',
+        count: overdueObligations.count,
+        links: overdueObligations.rows.map((o) => ({
+          kind: 'case' as const,
+          id: o.case.id,
+          caseId: o.case.id,
+          caseRef: o.case.caseRef,
+          label: o.title,
+          date: o.dueDate?.toISOString() ?? null,
+        })),
+      });
 
       const [stale, unarchived] = await Promise.all([
         insightsRepository.staleCases(scope, caseWhere, new Date(now.getTime() - INSIGHT_RULES.staleDays * DAY)),

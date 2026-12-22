@@ -69,6 +69,24 @@ export const insightsRepository = {
     );
   },
 
+  overdueObligations: (scope: TenantScope, caseWhere: Prisma.CaseWhereInput, today: Date) => {
+    const where: Prisma.ObligationWhereInput = {
+      organizationId: scope.organizationId,
+      case: { is: caseWhere },
+      status: { in: ['OPEN', 'IN_PROGRESS'] },
+      dueDate: { lt: today },
+    };
+    return both(
+      scope.db.obligation.findMany({
+        where,
+        orderBy: { dueDate: 'asc' },
+        take: LINK_LIMIT,
+        select: { id: true, title: true, dueDate: true, case: { select: { id: true, caseRef: true } } },
+      }),
+      scope.db.obligation.count({ where }),
+    );
+  },
+
   overdueTasks: (scope: TenantScope, taskWhere: Prisma.TaskWhereInput, caseFilter: Prisma.TaskWhereInput, before: Date) => {
     const where: Prisma.TaskWhereInput = {
       AND: [taskWhere, caseFilter, { organizationId: scope.organizationId, deletedAt: null, status: { not: 'DONE' }, dueDate: { lt: before } }],

@@ -7,6 +7,7 @@ import {
   FileText,
   Gavel,
   Landmark,
+  ClipboardCheck,
   ListChecks,
   LogOut,
   Menu,
@@ -65,6 +66,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
       },
       { to: '/documents', label: 'Documents', icon: FileText, permissions: ['documents:read'] },
       { to: '/tasks', label: 'Tasks', icon: ListChecks, permissions: ['tasks:read'] },
+      { to: '/compliance', label: 'Compliance', icon: ClipboardCheck, permissions: ['cases:read'] },
     ],
   },
   {

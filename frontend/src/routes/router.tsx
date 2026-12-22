@@ -32,6 +32,7 @@ const DailyBoard = page(() => import('@/features/hearings/DailyBoardPage'), 'Dai
 const Documents = page(() => import('@/features/documents/DocumentsPages'), 'DocumentsPage');
 const DocumentDetail = page(() => import('@/features/documents/DocumentsPages'), 'DocumentDetailPage');
 const Tasks = page(() => import('@/features/tasks/TasksPage'), 'TasksPage');
+const Compliance = page(() => import('@/features/compliance/CompliancePage'), 'CompliancePage');
 const Team = page(() => import('@/features/team/TeamPages'), 'TeamPage');
 const LawyerDetail = page(() => import('@/features/team/TeamPages'), 'LawyerDetailPage');
 const Courts = page(() => import('@/features/courts/CourtsPages'), 'CourtsPage');
@@ -182,6 +183,7 @@ export const router = createBrowserRouter([
               { path: '/documents', element: g(['documents:read'], <Documents />) },
               { path: '/documents/:id', element: g(['documents:read'], <DocumentDetail />) },
               { path: '/tasks', element: g(['tasks:read'], <Tasks />) },
+              { path: '/compliance', element: g(['cases:read'], <Compliance />) },
               { path: '/team', element: g(['lawyers:read'], <Team />) },
               { path: '/team/:id', element: g(['lawyers:read'], <LawyerDetail />) },
               { path: '/courts', element: g(['courts:read'], <Courts />) },

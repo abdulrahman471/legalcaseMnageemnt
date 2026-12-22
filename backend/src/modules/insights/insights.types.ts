@@ -9,6 +9,7 @@ export type InsightCode =
   | 'HEARING_UNASSIGNED'
   | 'NEXT_DATE_MISSING'
   | 'TASK_OVERDUE'
+  | 'OBLIGATION_OVERDUE'
   | 'MATTER_STALE'
   | 'CLOSED_NOT_ARCHIVED';
 

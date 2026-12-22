@@ -35,6 +35,7 @@ import { Checkbox, Field, Input, Select, Textarea } from '@/components/ui/form-c
 import { Dialog, DialogContent, DialogFooter, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/overlays';
 import { Avatar, Badge, Card, CardContent, CardHeader, CardTitle, Table, TBody, TD, TH, THead, TR } from '@/components/ui/surfaces';
 import { MatterAssistant } from '@/features/ai/MatterAssistant';
+import { ObligationsTab } from '@/features/compliance/ObligationsTab';
 import { MatterIntelligence } from '@/features/intelligence/MatterIntelligence';
 import { NeedsAttention } from '@/features/insights/NeedsAttention';
 import { api, downloadFile, errorMessage } from '@/lib/api';
@@ -162,6 +163,7 @@ function CaseWorkspace({ c }: { c: CaseDetail }) {
             <TabsTrigger value="hearings">Hearings · {c.counts.hearings}</TabsTrigger>
             {can('documents:read') ? <TabsTrigger value="documents">Documents · {c.counts.documents}</TabsTrigger> : null}
             {can('tasks:read') ? <TabsTrigger value="tasks">Tasks · {c.counts.openTasks}</TabsTrigger> : null}
+            <TabsTrigger value="compliance">Compliance</TabsTrigger>
             <TabsTrigger value="notes">Notes · {c.counts.notes}</TabsTrigger>
             <TabsTrigger value="timeline">Timeline</TabsTrigger>
             <TabsTrigger value="intelligence">
@@ -187,6 +189,9 @@ function CaseWorkspace({ c }: { c: CaseDetail }) {
         </TabsContent>
         <TabsContent value="tasks">
           <TasksTab caseId={c.id} canCreate={!archived && can('tasks:write')} onCreate={() => setDialog('task')} />
+        </TabsContent>
+        <TabsContent value="compliance">
+          <ObligationsTab caseId={c.id} writable={!archived} team={c.advocates} />
         </TabsContent>
         <TabsContent value="notes">
           <NotesTab caseId={c.id} writable={!archived} />

@@ -125,6 +125,14 @@ All three tables have `ENABLE` + `FORCE ROW LEVEL SECURITY` with the standard `t
 
 Note on plaintext: `document_chunks.text` and `ai_outputs` hold document content in clear text in the database and its backups, like the stored files themselves. PAN and other identifiers are removed only from what is sent to an AI provider, not from stored text. Encrypting chunks would rule out in-database search. This is recorded as an owner decision in `docs/audit/LEXFLOW_REMAINING_GAPS.md`.
 
+### K. Compliance Obligations (built 2026-12-22; migrations `20261223120000_obligations`, `20261223120100_obligations_hardening`)
+
+| Table | Purpose | Key rules |
+|---|---|---|
+| `obligations` | Something a matter must do, with an owner and a due date: a court direction, registry objection, service of process, certified-copy request, filing or other item. Fields: kind, title, details, reference (order or diary number), `directedOn`, `dueDate` (dates), owner, status (`OPEN`, `IN_PROGRESS`, `COMPLIED`, `WAIVED`), `resolutionNote`, `evidenceDocumentId`, `resolvedAt`/`resolvedById`, creator | Composite FKs `(organizationId, caseId)` → `cases`, `(organizationId, hearingId)` → `hearings`, `(organizationId, evidenceDocumentId)` → `documents` (all RESTRICT), so a hearing or proof document can never come from another firm. CHECKs: `obligations_resolution_consistent` (resolved ⇔ `resolvedAt` and `resolvedById` set), `obligations_waiver_has_reason`, `obligations_compliance_recorded` (complied needs a note or a proof document), `obligations_due_after_order`, `obligations_title_not_blank`. Indexes `(organizationId, dueDate)`, `(organizationId, caseId)`, `(organizationId, ownerId)`; there is no status index because enum comparison is not leakproof under RLS. `ENABLE` + `FORCE ROW LEVEL SECURITY` with `tenant_isolation`. Grants: `lexflow_app` SELECT, INSERT, UPDATE (no DELETE or TRUNCATE: an obligation is closed by waiving it, never deleted); `lexflow_system` SELECT only. |
+
+Enums: `ObligationKind`, `ObligationStatus` (labels in `packages/shared/src/enums.ts`). The API also checks that the hearing and proof document belong to the same matter, that the owner can open the matter and holds `cases:write`, and it stamps `resolvedAt`/`resolvedById` itself.
+
 ## 3. Conceptual Entity-Relationship Diagram
 
 ```mermaid

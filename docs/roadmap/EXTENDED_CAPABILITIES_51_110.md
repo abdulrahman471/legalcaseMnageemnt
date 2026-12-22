@@ -32,14 +32,14 @@
 |---|---|---|---|---|---|
 | 51 | Court & Tribunal Rule Profiles | NOT_IMPLEMENTED | `Court` master with type, state and halls (`courts` module) | P2 · B | Practice profile; rules verified by advocates |
 | 52 ★ | E-Filing Package Builder | NOT_IMPLEMENTED | Document versions, categories | P1 · B | Bundle; PDF merging (dependency approval, as for feature 36); no e-filing portal API |
-| 53 | Filing Acknowledgement Registry | NOT_IMPLEMENTED | Documents (category `NOTICE`/`OTHER`), case timeline | P1 · A | Register entry |
-| 54 ★ | Registry Objection Resolution | NOT_IMPLEMENTED | Tasks with due dates, case events | **P1 · A** | Obligation |
-| 55 | Service of Process Management | NOT_IMPLEMENTED | Parties (`CaseParty`), hearings | P1 · B | Obligation |
+| 53 | Filing Acknowledgement Registry | PARTIALLY_IMPLEMENTED: filings tracked as obligations of type `FILING` with a reference (diary or filing number), due date, owner and proof document. No dedicated acknowledgement fields such as stamp or receipt numbers | Documents (category `NOTICE`/`OTHER`), case timeline | P1 · A | Register entry |
+| 54 ★ | Registry Objection Resolution | PARTIALLY_IMPLEMENTED: objections tracked as `REGISTRY_OBJECTION` obligations with reference, cure date, owner, proof of re-filing, overdue alerts. No defect-code library or re-filing cycle count | Tasks with due dates, case events | **P1 · A** | Obligation |
+| 55 | Service of Process Management | PARTIALLY_IMPLEMENTED: `SERVICE_OF_PROCESS` obligations with owner, due date and proof (e.g. AD card). Not yet per party or per mode of service | Parties (`CaseParty`), hearings | P1 · B | Obligation |
 | 56 | Process Server Management | NOT_IMPLEMENTED | Team members, tasks | P2 · B | 55 |
-| 57 | Certified Copy Management | NOT_IMPLEMENTED | Hearing outcomes, documents | P2 · B | Obligation; ledger for fees |
+| 57 | Certified Copy Management | PARTIALLY_IMPLEMENTED: `CERTIFIED_COPY` obligations with application reference, due date, proof. No fee ledger or limitation-period link | Hearing outcomes, documents | P2 · B | Obligation; ledger for fees |
 | 58 | Court Fee & Stamp Duty Calculator | NOT_IMPLEMENTED | — | P2 · B | State-wise schedules verified by advocates; output marked "check before filing" |
 | 59 ★ | Cause List Reconciliation | NOT_IMPLEMENTED | Daily board, `causeListItemNo`, court and hall on hearings (`e2e/real-use.spec.ts`) | **P1 · A** | Imported cause-list file (CSV or PDF text); licensed feed later |
-| 60 ★ | Operative Order Compliance Register | NOT_IMPLEMENTED | Hearing outcomes, tasks, insights rules | **P1 · A** | Obligation |
+| 60 ★ | Operative Order Compliance Register | VERIFIED_COMPLETE (manual entry): directions per matter with order date, due date, owner, comply or waive with a note or proof, reopen, firm-wide register with overdue/mine filters, overdue alerts in insights. Evidence: `backend/test/obligations.test.ts` (7), `frontend/e2e/compliance.spec.ts`. Directions are typed in; they are not read from the order automatically | Hearing outcomes, tasks, insights rules | **P1 · A** | Obligation |
 
 ### B. Advanced litigation and courtroom evidence
 
@@ -116,7 +116,7 @@
 | 109 | Privacy Rights Request Centre (DPDP) | NOT_IMPLEMENTED | Owner export, PAN reveal audit | P1 · B |
 | 110 | Training & Sandbox Environments | PARTIALLY_IMPLEMENTED | Synthetic seed (two fictional firms), `lexflow_preview` scratch DB; no per-tenant sandbox | P2 · B |
 
-**Totals for 51–110:** PARTIALLY_IMPLEMENTED **4** (69, 102, 106, 110) · NOT_IMPLEMENTED **56** · VERIFIED_COMPLETE 0. Parts of 52, 58, 70, 82 and 84 also need an external dependency or approval, named in the tables.
+**Totals for 51–110 (updated 2026-12-22 after the obligation register):** VERIFIED_COMPLETE **1** (60) · PARTIALLY_IMPLEMENTED **8** (53, 54, 55, 57, 69, 102, 106, 110) · NOT_IMPLEMENTED **51**. Parts of 52, 58, 70, 82 and 84 also need an external dependency or approval, named in the tables.
 
 ## 3. Database plan (written now, migrated when each capability is built)
 

@@ -2,7 +2,24 @@
 
 Every result below was run on the developer workstation (Windows 11, Node 24, pnpm 11, PostgreSQL 17 in Docker `lexflow-postgres`) and its output read. Nothing has run on CI. Working tree = commit `915b600` plus uncommitted changes listed in `LEXFLOW_FINAL_EXECUTION_REPORT.md`.
 
-## 0. Final runs after the remediation and document-intelligence phase (latest)
+## 00. Runs after the compliance obligation register (latest, 2026-12-22)
+
+Run after the last code change: migrations `20261223120000_obligations` and `20261223120100_obligations_hardening`, and the review fixes.
+
+| # | Check | Database | Result |
+|---|---|---|---|
+| 1 | `obligations.test.ts` | `lexflow_test` | 7/7 passed. The first run after adding the two new CHECK assertions failed 1 test: an existing row ("complied" with no note) now hits `obligations_compliance_recorded` before `obligations_resolution_consistent`. Both constraints rightly reject it. The row was given a note so it tests the resolution rule alone, and the new constraint has its own assertion. |
+| 2 | Full backend suite | `lexflow_test` (13/13 migrations) | 30 files: 29 passed, 1 skipped · **270 passed, 6 skipped (276)** · exit 0 |
+| 3 | `pnpm typecheck` / `pnpm lint` | — | exit 0 / 0 errors, 6 warnings (unchanged) |
+| 4 | Frontend build | — | exit 0 |
+| 5 | OpenAPI | — | 144 operations (5 new `/obligations` operations) |
+| 6 | Schema drift | `lexflow_shadow` | "No difference detected" |
+| 7 | Migrations | `lexflow_test`, `lexflow_preview` | both new migrations applied; **not** applied to `lexflow_db` |
+| 8 | Full E2E (Edge) | `lexflow_preview` (guarded) | **16/16 passed** (3.5 min), including the new `compliance.spec.ts` |
+
+Reviews: `tenant-isolation-reviewer` found one P1 (a proof document's title shown to members who cannot open it) and two P3s; all are fixed and tested. `migration-reviewer` passed the first migration as safe and raised P3 items, which the hardening migration implements. A second `migration-reviewer` run on the hardening migration **stopped on the usage limit before it reported**. The hardening migration was instead checked by hand: it only drops and recreates one index, adds grants and two CHECKs that the API already enforces, and the diff shows no drift.
+
+## 0. Final runs after the remediation and document-intelligence phase
 
 All rows were run after the last code change of this phase (the intelligence review fixes and migration `20261223090300`).
 

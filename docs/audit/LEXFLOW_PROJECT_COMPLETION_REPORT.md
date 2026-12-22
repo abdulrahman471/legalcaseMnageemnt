@@ -13,7 +13,7 @@
 
 ## 1. Features actually implemented
 
-**Totals.** 139 API operations, 18 frontend feature areas, 29 backend test files, 15 E2E journeys.
+**Totals.** 144 API operations, 19 frontend feature areas, 30 backend test files, 16 E2E journeys.
 
 | Area | Implemented | Status |
 |---|---|---|
@@ -26,13 +26,14 @@
 | Documents | Upload with signature/MIME checks and optional ClamAV, private/team/client visibility, versions, download log, delete/restore, local or S3 storage | VERIFIED_COMPLETE |
 | Matter intelligence (new) | TXT/DOCX text extraction in an isolated worker, page/section search, chronology from records and documents, record check, document Q&A with page citations, advocate approval of AI answers | VERIFIED_COMPLETE for TXT/DOCX with a fake AI provider; PDF/OCR BLOCKED |
 | Matter assistant (records) | Drafts (summary, client update, hearing prep) with record citations, pseudonymised names, audit without text | IMPLEMENTED_UNVERIFIED with a real model (off by default; no key) |
+| Compliance obligations (new) | Court directions, registry objections, service of process, certified copies and filings per matter, each with owner, order date and due date; comply (note or proof) or waive (reason); reopen; firm-wide register with overdue/mine filters; overdue items in "needs attention"; proof hidden from members who cannot open it | VERIFIED_COMPLETE (manual entry; nothing is read from orders automatically) |
 | Dashboard, insights, search | Firm dashboard, "needs attention" rules, global search | VERIFIED_COMPLETE |
 | Audit | Append-only audit log and case events, audit viewer, owner data export (JSON) | VERIFIED_COMPLETE |
 | Billing | — (`features/billing` is empty) | NOT_IMPLEMENTED |
 
 ## 2. Features working from frontend to database
 
-Each journey below was exercised in a real browser (Edge), through the API, against PostgreSQL (`lexflow_preview`), with row-level security on. 15 of 15 passed.
+Each journey below was exercised in a real browser (Edge), through the API, against PostgreSQL (`lexflow_preview`), with row-level security on. 16 of 16 passed.
 
 1. Client → matter → hearing → outcome → document upload and download → task (`lifecycle.spec.ts`).
 2. Another firm's URLs return "not found", and the attempts are audited (`isolation.spec.ts`).
@@ -44,6 +45,8 @@ Each journey below was exercised in a real browser (Edge), through the API, agai
 8. Every Release 1 page renders without errors; calendar navigation keeps the URL in sync (`smoke.spec.ts` ×2).
 9. Invite and revoke; double-booking blocked until a reason is given (`workflows.spec.ts` ×2).
 10. **New:** a TXT upload is read by the worker, then searched, with a page reference, chronology and the AI box hidden when no provider is configured (`intelligence.spec.ts`).
+
+11. **New:** add a court direction with a past due date, see it overdue on the matter and in the firm register, then mark it complied with a note (`compliance.spec.ts`).
 
 The AI answer flows run end to end in API tests only, with a fake provider. They do not run in the browser, because no AI key is configured.
 
@@ -98,10 +101,10 @@ All of their findings are fixed or listed below.
 
 | Database | Purpose | Status |
 |---|---|---|
-| `lexflow_test` | Vitest | 11/11 applied |
-| `lexflow_preview` | E2E scratch copy | 11/11 applied |
+| `lexflow_test` | Vitest | 13/13 applied |
+| `lexflow_preview` | E2E scratch copy | 13/13 applied |
 | `lexflow_shadow` | Prisma diff | Migrations and schema are identical ("No difference detected") |
-| **`lexflow_db`** | Your database | **2 applied, 9 pending; PAN backfill not run.** Not touched; the procedure is in [MIGRATION_ASSESSMENT_2026-12.md](../operations/MIGRATION_ASSESSMENT_2026-12.md) (backup outside the repo, rehearse on a copy, then apply) |
+| **`lexflow_db`** | Your database | **2 applied, 11 pending (9 earlier + 2 obligations); PAN backfill not run.** Not touched; the procedure is in [MIGRATION_ASSESSMENT_2026-12.md](../operations/MIGRATION_ASSESSMENT_2026-12.md) (backup outside the repo, rehearse on a copy, then apply) |
 
 All new migrations were reviewed by `migration-reviewer`. Locks, grants, RLS and rollback notes are recorded in each file header.
 
@@ -109,8 +112,8 @@ All new migrations were reviewed by `migration-reviewer`. Locks, grants, RLS and
 
 | Suite | Result |
 |---|---|
-| Backend unit + integration (Vitest) | 29 files (28 passed, 1 skipped) · **263 passed, 6 skipped (269)** (after the workflow fixes; 260/266 before). The 6 skipped tests need a live S3 endpoint |
-| End-to-end (Playwright, Edge) | **15/15 passed** (2.0 min) |
+| Backend unit + integration (Vitest) | 30 files (29 passed, 1 skipped) · **270 passed, 6 skipped (276)** (after the obligation register; 263/269 after the workflow fixes; 260/266 before). The 6 skipped tests need a live S3 endpoint |
+| End-to-end (Playwright, Edge) | **16/16 passed** (3.5 min) |
 | Typecheck (shared, backend, frontend) | exit 0 |
 | Lint | 0 errors, 6 known warnings |
 | Not run | CI on GitHub; Chrome, Firefox, Safari and mobile; load and performance; a live AI provider, SMTP or ClamAV in this pass |
@@ -120,7 +123,7 @@ All new migrations were reviewed by `migration-reviewer`. Locks, grants, RLS and
 | Item | Status |
 |---|---|
 | Frontend production build | exit 0 (largest chunk 730 kB, 228 kB gzipped) |
-| OpenAPI | Regenerated: 139 operations |
+| OpenAPI | Regenerated: 144 operations |
 | Docker images: API, migrate job, web (nginx) | All three build (exit 0); compiled extraction child smoke-tested inside the API image |
 | nginx configuration | `nginx -t` ok |
 | `docker-compose.prod.yml` | Exists; not started in this pass |

@@ -245,3 +245,24 @@ export const INDIAN_STATES = [
   'Lakshadweep',
   'Puducherry',
 ] as const;
+
+/** Obligations register (roadmap 53/54/55/57/60). Mirrors the Prisma enums. */
+export const OBLIGATION_KINDS = ['COURT_DIRECTION', 'REGISTRY_OBJECTION', 'SERVICE_OF_PROCESS', 'CERTIFIED_COPY', 'FILING', 'OTHER'] as const;
+export type ObligationKind = (typeof OBLIGATION_KINDS)[number];
+export const OBLIGATION_KIND_LABELS = labels<ObligationKind>({
+  COURT_DIRECTION: 'Court direction',
+  REGISTRY_OBJECTION: 'Registry objection',
+  SERVICE_OF_PROCESS: 'Service of process',
+  CERTIFIED_COPY: 'Certified copy',
+  FILING: 'Filing',
+  OTHER: 'Other',
+});
+
+export const OBLIGATION_STATUSES = ['OPEN', 'IN_PROGRESS', 'COMPLIED', 'WAIVED'] as const;
+export type ObligationStatus = (typeof OBLIGATION_STATUSES)[number];
+export const OBLIGATION_STATUS_LABELS = labels<ObligationStatus>({
+  OPEN: 'Open',
+  IN_PROGRESS: 'In progress',
+  COMPLIED: 'Complied',
+  WAIVED: 'Waived',
+});
