@@ -1,11 +1,16 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { addMember, as, createCase, createClient, ownerAsLawyer, registerFirm, type Session } from './helpers';
 
-/** ISO time `d` days from now at hh:mm IST. */
-const inDays = (d: number, hour = 10, minute = 0) => {
-  const t = new Date(Date.now() + d * 86400000);
-  t.setUTCHours(hour - 5, minute - 30, 0, 0); // IST = UTC+05:30
-  return t.toISOString();
+const IST_MS = 330 * 60000; // IST = UTC+05:30
+/**
+ * hh:mm IST on the IST calendar day `d` days from today. The day must come from the IST clock:
+ * between 00:00 and 05:30 IST the UTC date is still yesterday, so taking it from the UTC clock
+ * landed one day early in that window.
+ */
+const inDays = (d: number, hour = 10, minute = 0, now = Date.now()) => {
+  const t = new Date(now + IST_MS + d * 86400000); // IST wall clock, read through the UTC getters
+  t.setUTCHours(hour, minute, 0, 0);
+  return new Date(t.getTime() - IST_MS).toISOString();
 };
 
 type Row = { id: string };
@@ -24,6 +29,16 @@ async function createTask(s: Session, caseId: string | null, dueDate: string | n
 }
 
 const hearingStatus = async (s: Session, id: string) => (await as(s).get(`/hearings/${id}`)).body.data as { status: string; adjournmentReason: string | null };
+
+describe('inDays test helper', () => {
+  it('uses the IST calendar day, also between 00:00 and 05:30 IST when the UTC date is still yesterday', () => {
+    const lateUtc = Date.parse('2026-12-22T19:34:00Z'); // 01:04 IST on 23 Dec
+    expect(inDays(0, 0, 0, lateUtc)).toBe('2026-12-22T18:30:00.000Z'); // 23 Dec 00:00 IST
+    expect(inDays(1, 10, 0, lateUtc)).toBe('2026-12-24T04:30:00.000Z'); // 24 Dec 10:00 IST
+    const midday = Date.parse('2026-12-22T06:30:00Z'); // 12:00 IST on 22 Dec
+    expect(inDays(0, 0, 0, midday)).toBe('2026-12-21T18:30:00.000Z'); // 22 Dec 00:00 IST
+  });
+});
 
 describe('case closure checklist (BL-R1-06, S-28)', () => {
   let owner: Session;
