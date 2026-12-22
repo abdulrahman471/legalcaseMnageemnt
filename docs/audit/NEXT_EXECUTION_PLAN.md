@@ -17,8 +17,8 @@ MFA (TOTP), a shared rate-limit store design, a secret-scanning step in CI (tool
 
 ## Round 4: core workflows for 1.0, in this order
 
-1. **Billing**: resume the stashed work (`git stash list`, "WIP billing"). It needs a migration review and tenant review, tests, and E2E.
-2. Conflict-of-interest check at intake.
+1. **Billing**: resume the stashed work (`git stash list`, "WIP billing"). It needs a migration review and tenant review, tests, and E2E. *Update 2026-12-23:* resumed. The backend and its tests (`billing`, `billing-access`) are in the working tree, uncommitted. Still needed: the web UI (in progress), E2E, and migration and tenant reviews.
+2. Conflict-of-interest check at intake. *Update 2026-12-23:* the search (`POST /conflicts/check`, `conflicts.test.ts`) is built, uncommitted. The UI is in progress; the intake link and stored decisions are still open.
 3. Limitation deadlines and court holidays.
 4. Retention and legal hold.
 5. CSV import.

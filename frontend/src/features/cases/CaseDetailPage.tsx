@@ -23,7 +23,7 @@ import {
 } from '@lexflow/shared';
 import { AlertTriangle, Archive, ArchiveRestore, CalendarPlus, Check, Copy, Download, ExternalLink, FilePlus2, Gavel, ListPlus, Pencil, Pin, PinOff, Plus, Reply, ScanSearch, Sparkles, Trash2, UserPlus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -35,7 +35,9 @@ import { Checkbox, Field, Input, Select, Textarea } from '@/components/ui/form-c
 import { Dialog, DialogContent, DialogFooter, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/overlays';
 import { Avatar, Badge, Card, CardContent, CardHeader, CardTitle, Table, TBody, TD, TH, THead, TR } from '@/components/ui/surfaces';
 import { MatterAssistant } from '@/features/ai/MatterAssistant';
+import { MatterBillingTab } from '@/features/billing/MatterBillingTab';
 import { ObligationsTab } from '@/features/compliance/ObligationsTab';
+import { InlineConflictCheck } from '@/features/conflicts/InlineConflictCheck';
 import { MatterIntelligence } from '@/features/intelligence/MatterIntelligence';
 import { NeedsAttention } from '@/features/insights/NeedsAttention';
 import { api, downloadFile, errorMessage } from '@/lib/api';
@@ -71,7 +73,7 @@ export function CaseDetailPage() {
 }
 
 function CaseWorkspace({ c }: { c: CaseDetail }) {
-  const { can } = useAuth();
+  const { can, canAny } = useAuth();
   const invalidate = useInvalidateCase();
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') ?? 'overview';
@@ -164,6 +166,7 @@ function CaseWorkspace({ c }: { c: CaseDetail }) {
             {can('documents:read') ? <TabsTrigger value="documents">Documents · {c.counts.documents}</TabsTrigger> : null}
             {can('tasks:read') ? <TabsTrigger value="tasks">Tasks · {c.counts.openTasks}</TabsTrigger> : null}
             <TabsTrigger value="compliance">Compliance</TabsTrigger>
+            {canAny('time:write', 'billing:read') ? <TabsTrigger value="billing">Billing</TabsTrigger> : null}
             <TabsTrigger value="notes">Notes · {c.counts.notes}</TabsTrigger>
             <TabsTrigger value="timeline">Timeline</TabsTrigger>
             <TabsTrigger value="intelligence">
@@ -193,6 +196,11 @@ function CaseWorkspace({ c }: { c: CaseDetail }) {
         <TabsContent value="compliance">
           <ObligationsTab caseId={c.id} writable={!archived} team={c.advocates} />
         </TabsContent>
+        {canAny('time:write', 'billing:read') ? (
+          <TabsContent value="billing">
+            <MatterBillingTab caseId={c.id} caseLabel={caseLabel} client={c.client} archived={archived} />
+          </TabsContent>
+        ) : null}
         <TabsContent value="notes">
           <NotesTab caseId={c.id} writable={!archived} />
         </TabsContent>
@@ -977,6 +985,7 @@ function PartyDialog({ caseId, party, open, onOpenChange }: { caseId: string; pa
     values: { partyRole: party?.partyRole ?? 'RESPONDENT', name: party?.name ?? '', isOurClient: party?.isOurClient ?? false, counselName: party?.counselName ?? '', contactInfo: party?.contactInfo ?? '', address: party?.address ?? '' },
   });
   const e = form.formState.errors;
+  const [watchedName, watchedOurs] = useWatch({ control: form.control, name: ['name', 'isOurClient'] });
   const save = useMutation({
     mutationFn: (v: PartyForm) => (party ? api.patch(`/cases/${caseId}/parties/${party.id}`, v) : api.post(`/cases/${caseId}/parties`, compact(v))),
     onSuccess: () => {
@@ -1014,6 +1023,7 @@ function PartyDialog({ caseId, party, open, onOpenChange }: { caseId: string; pa
           <label className="flex items-center gap-2 text-sm">
             <Checkbox {...form.register('isOurClient')} /> This party is our client
           </label>
+          <InlineConflictCheck names={[{ name: watchedName ?? '', side: watchedOurs ? 'CLIENT' : 'OPPOSING' }]} excludeCaseId={caseId} />
         </form>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

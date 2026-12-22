@@ -28,6 +28,28 @@ export const deletedDocumentInclude = {
 } satisfies Prisma.DocumentInclude;
 
 export const documentsRepository = {
+  /** Every version of a document, oldest first (integrity check). */
+  allVersions: (scope: TenantScope, documentId: string) =>
+    scope.db.documentVersion.findMany({
+      where: { organizationId: scope.organizationId, documentId },
+      select: { versionNumber: true, originalFilename: true, sizeBytes: true, sha256Checksum: true, storageKey: true, createdAt: true },
+      orderBy: { versionNumber: 'asc' },
+    }),
+
+  /** Versions with this exact content on documents the caller may read. */
+  versionsByChecksum: (scope: TenantScope, sha256: string, access: Prisma.DocumentWhereInput) =>
+    scope.db.documentVersion.findMany({
+      where: { organizationId: scope.organizationId, sha256Checksum: sha256, document: { AND: [{ deletedAt: null }, access] } },
+      select: {
+        versionNumber: true,
+        createdAt: true,
+        uploadedBy: { select: { fullName: true } },
+        document: { select: { id: true, title: true, currentVersion: true, case: { select: { id: true, caseRef: true } } } },
+      },
+      orderBy: { createdAt: 'asc' },
+      take: 20,
+    }),
+
   /** CASE-CLIENT: a matter's documents follow its primary client when that client changes. */
   relinkCaseClient: async (scope: TenantScope, caseId: string, fromClientId: string, toClientId: string) =>
     (

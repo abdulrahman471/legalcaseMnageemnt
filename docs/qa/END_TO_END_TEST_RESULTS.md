@@ -18,7 +18,7 @@ Accessibility on mobile and tablet: 3/3 passed on each size in the first respons
 | 1 | Firm registration and setup | API tests (`auth.test.ts`); E2E uses the seeded firm | API verified; no browser test of registration |
 | 2 | Admin and staff invitations | `workflows.spec.ts` (invite, revoke) | Verified |
 | 3 | Client registration | `lifecycle.spec.ts`, `real-use.spec.ts` (duplicate warning) | Verified |
-| 4 | Conflict checking | — | **Not built** (matrix row 14) |
+| 4 | Conflict checking | — | **Not built** (matrix row 14). *Update 2026-12-23:* API search built with backend tests (`conflicts.test.ts`); the UI is in progress, so there is still no browser test |
 | 5 | Matter creation and assignment | `lifecycle.spec.ts`, `release1-ops.spec.ts` (handover) | Verified |
 | 6 | Document and evidence upload | `lifecycle.spec.ts`, `release1-ops.spec.ts` (versions, delete/restore), `intelligence.spec.ts` | Verified (no evidence register) |
 | 7 | Hearing creation and rescheduling | `lifecycle.spec.ts`, `workflows.spec.ts` (double-booking), `release1-ops.spec.ts` (adjournment) | Verified |

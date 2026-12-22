@@ -2,6 +2,7 @@ export * from './enums';
 export * from './permissions';
 export * from './lifecycles';
 export * from './monitoring';
+export * from './billing';
 
 /** Upload policy shared by API validation and the web dropzone. */
 export const UPLOAD_POLICY = {

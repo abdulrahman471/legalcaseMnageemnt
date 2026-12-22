@@ -76,3 +76,36 @@ export interface DownloadHandle {
   sizeBytes: number;
   storageKey: string;
 }
+
+/** Result of re-reading every stored version and recomputing its SHA-256. */
+export interface IntegrityReportDto {
+  documentId: string;
+  title: string;
+  checkedAt: string;
+  /** True when every version's file is present and unchanged since upload. */
+  intact: boolean;
+  versions: {
+    versionNumber: number;
+    filename: string;
+    sizeBytes: number;
+    uploadedAt: string;
+    sha256: string;
+    status: 'INTACT' | 'ALTERED' | 'MISSING';
+  }[];
+}
+
+/** Does a file someone hands you match a version on record? (The file is not stored.) */
+export interface CopyVerificationDto {
+  sha256: string;
+  sizeBytes: number;
+  filename: string;
+  matches: {
+    documentId: string;
+    title: string;
+    versionNumber: number;
+    isCurrent: boolean;
+    uploadedAt: string;
+    uploadedBy: string;
+    case: { id: string; caseRef: string } | null;
+  }[];
+}

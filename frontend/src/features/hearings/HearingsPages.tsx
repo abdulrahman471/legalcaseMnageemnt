@@ -26,6 +26,7 @@ import {
 } from '@/components/common';
 import { EntityPicker } from '@/components/EntityPicker';
 import { useCourtPickerOptions } from '@/features/courts/api';
+import { PreparationCard } from '@/features/preparation/Readiness';
 import { useLawyerPickerOptions } from '@/features/team/api';
 import { EnumOptions, HearingStatusBadge } from '@/components/domain';
 import { Button } from '@/components/ui/button';
@@ -382,6 +383,8 @@ function HearingView({ h }: { h: HearingDetail }) {
               ) : null}
             </CardContent>
           </Card>
+
+          {h.status === 'SCHEDULED' ? <PreparationCard hearingId={h.id} onEditHearing={writable ? () => setDialog('edit') : undefined} /> : null}
 
           {h.status !== 'SCHEDULED' ? (
             <Card>

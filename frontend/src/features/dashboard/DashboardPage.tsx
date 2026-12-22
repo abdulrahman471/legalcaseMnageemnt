@@ -11,6 +11,7 @@ import { useAuth } from '@/lib/auth';
 import { cn, formatDate, formatFullDate, formatTime, formatWeekday, relativeTime } from '@/lib/utils';
 import { useDashboard, type CountByKey, type DashboardDto } from './api';
 import { NeedsAttention } from '@/features/insights/NeedsAttention';
+import { PreparationWidget } from '@/features/preparation/Readiness';
 
 export function DashboardPage() {
   const { user } = useAuth();
@@ -58,6 +59,8 @@ function DashboardBody({ data }: { data: DashboardDto }) {
       </div>
 
       {k.activeCases !== null ? <NeedsAttention /> : null}
+
+      <PreparationWidget />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {data.hearingsByDay ? (

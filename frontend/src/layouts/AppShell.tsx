@@ -6,6 +6,7 @@ import {
   ChevronsUpDown,
   FileText,
   Gavel,
+  IndianRupee,
   Landmark,
   ClipboardCheck,
   ListChecks,
@@ -15,6 +16,7 @@ import {
   ScrollText,
   Settings,
   Sun,
+  Timer,
   UserRound,
   Users,
 } from 'lucide-react';
@@ -48,6 +50,8 @@ interface NavItem {
   label: string;
   icon: ComponentType<{ className?: string }>;
   permissions: PermissionKey[];
+  /** Show when the member holds any (not all) of the permissions. */
+  anyOf?: boolean;
 }
 
 const NAV: { section: string; items: NavItem[] }[] = [
@@ -70,6 +74,13 @@ const NAV: { section: string; items: NavItem[] }[] = [
     ],
   },
   {
+    section: 'Finance',
+    items: [
+      { to: '/time', label: 'Time & expenses', icon: Timer, permissions: ['time:write', 'billing:read'], anyOf: true },
+      { to: '/billing', label: 'Billing', icon: IndianRupee, permissions: ['billing:read'] },
+    ],
+  },
+  {
     section: 'Firm',
     items: [
       { to: '/team', label: 'Advocates & staff', icon: Users, permissions: ['lawyers:read'] },
@@ -81,7 +92,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
 ];
 
 function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
-  const { can, activeMembership } = useAuth();
+  const { can, canAny, activeMembership } = useAuth();
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex h-16 items-center gap-2.5 px-5">
@@ -93,7 +104,7 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
       </div>
       <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 pb-4">
         {NAV.map((group) => {
-          const items = group.items.filter((i) => can(...i.permissions));
+          const items = group.items.filter((i) => (i.anyOf ? canAny(...i.permissions) : can(...i.permissions)));
           if (items.length === 0) return null;
           return (
             <div key={group.section} className="mt-4">

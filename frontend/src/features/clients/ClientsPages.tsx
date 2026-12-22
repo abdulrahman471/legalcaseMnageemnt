@@ -9,6 +9,7 @@ import {
   EyeOff,
   Pencil,
   Plus,
+  ShieldQuestion,
   Star,
   Trash2,
   UserRound,
@@ -47,6 +48,8 @@ import {
   THead,
   TR,
 } from '@/components/ui/surfaces';
+import { ClientStatementCard } from '@/features/billing/ClientStatementCard';
+import { InlineConflictCheck } from '@/features/conflicts/InlineConflictCheck';
 import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { applyServerErrors } from '@/lib/forms';
@@ -90,11 +93,18 @@ export function ClientsPage() {
         title="Clients"
         description="Individuals and organisations your firm represents."
         actions={
-          <Can permission="clients:write">
-            <Button onClick={() => setCreating(true)}>
-              <Plus /> New client
+          <>
+            <Button variant="outline" asChild>
+              <Link to="/clients/conflict-check">
+                <ShieldQuestion /> Conflict check
+              </Link>
             </Button>
-          </Can>
+            <Can permission="clients:write">
+              <Button onClick={() => setCreating(true)}>
+                <Plus /> New client
+              </Button>
+            </Can>
+          </>
         }
       />
       <Card>
@@ -386,6 +396,11 @@ function ClientFormDialog({
           >
             <Input id="name" autoFocus aria-invalid={!!e.name} {...register('name')} />
           </Field>
+          {open ? (
+            <div className="sm:col-span-2">
+              <InlineConflictCheck names={[{ name: wName ?? '', side: 'CLIENT' }]} excludeClientId={client?.id} />
+            </div>
+          ) : null}
           <Field label="Email" htmlFor="email" error={e.email?.message}>
             <Input
               id="email"
@@ -671,6 +686,7 @@ function ClientDetailView({ client }: { client: ClientDetail }) {
 
         <div className="grid content-start gap-4 lg:col-span-2">
           <ClientMatters clientId={client.id} />
+          {can('billing:read') ? <ClientStatementCard clientId={client.id} clientName={client.name} archived={!!client.archivedAt} /> : null}
           <ContactsCard client={client} />
         </div>
       </div>

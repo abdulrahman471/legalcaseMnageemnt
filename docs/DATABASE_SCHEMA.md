@@ -11,8 +11,8 @@
 2. **Organization Ownership**: Every tenant-owned entity carries `organizationId` directly (for fast indexed filtering and optional PG RLS) and/or enforces composite tenant-aware foreign keys `(organizationId, parentId)` -> `(organizationId, id)` to prevent cross-organization FK linking.
 3. **Tenant-Scoped Uniqueness**: Business identifiers (`caseRef`, `invoiceNumber`, `barEnrollmentNo`, `role.key`, `branch.code`) are unique per `organizationId` (`@@unique([organizationId, ...])`).
 4. **Timestamps & Soft Deletion**: All entities include `createdAt` and `updatedAt`. Soft deletion (`deletedAt DateTime?`) is applied only where legal/financial audit history must remain intact (`Organization`, `Branch`, `User`, `Client`, `LawyerProfile`, `Case`, `Hearing`, `Document`, `Task`, `CaseNote`, `Invoice`). Join/log tables (`RolePermission`, `AuditLog`, `DocumentAccessLog`, `CaseEvent`, `Payment`, `Refund`) are never soft-deleted.
-5. **Financial Precision & Currency**: All monetary columns use `Decimal(14, 2)` (`NUMERIC(14,2)`), **never** floating-point (`Float`/`DOUBLE`). `currency` is stored explicitly (`VarChar(3)`, default `'INR'`).
-6. **Invoice Numbering, GST & Reconciliation**: `OrganizationBillingSettings` stores per-org `invoicePrefix`, `nextInvoiceSeq`, and configurable GST (`gstin`, `defaultTaxRate`, `sacCode`, `isGstEnabled`). Invoices transition `DRAFT -> ISSUED -> PARTIALLY_PAID -> PAID` (or `OVERDUE` / `VOID`). Payments and `Refund`s execute inside `prisma.$transaction`, enforcing `paidAmount <= totalAmount` and `refundAmount <= paidAmount`.
+5. **Financial Precision & Currency**: All monetary columns use `Decimal(14, 2)` (`NUMERIC(14,2)`), **never** floating-point (`Float`/`DOUBLE`). `currency` is stored explicitly (`VarChar(3)`, default `'INR'`). *As built (billing, 2026-12-23):* amounts are `NUMERIC(14,2)` (totals) or `NUMERIC(12,2)` (rates, expense amounts, unit prices) and are INR only, with no `currency` column. The API computes in integer paise (`packages/shared/src/billing.ts`) and returns amounts as strings such as `"1234.50"`.
+6. **Invoice Numbering, GST & Reconciliation** *(as built, migration `20261224090000_billing`; see §2 L)*: `billing_settings` (one row per firm) stores `invoicePrefix` (1–4 letters/digits), `gstRegistered`, `gstin`, `sacCode`, `defaultGstRate`, `defaultHourlyRate`, and per-financial-year counters (`numberingYear`, `nextInvoiceNumber`, `nextReceiptNumber`). Invoice numbers are `PREFIX/FY/NNNN` (e.g. `INV/26-27/0001`) and receipts `RCPT/FY/NNNN`; both restart at 1 each April. Invoices move `DRAFT -> ISSUED -> PARTIALLY_PAID -> PAID`, or to `CANCELLED`; "overdue" is computed from `dueDate`, not stored. There are no refunds: a payment is voided once, with a reason. Database triggers and CHECKs enforce `amountPaid = sum of unvoided payments`, `0 <= amountPaid <= total` and `total = subtotal + CGST + SGST + IGST`. The earlier design (`OrganizationBillingSettings`, `FeeAgreement`, `Refund`, `Idempotency-Key`) in §2 H was not built.
 7. **Hearing Conflicts & Courts**: `Courtroom` is a distinct entity linked to `CourtLocation`/`Court`. Hearing scheduling queries overlapping `(organizationId, assignedLawyerId, startAt..endAt)` and `(organizationId, courtroomId, startAt..endAt)` windows where `status != 'CANCELLED'`.
 8. **Deadlines vs. Tasks**: `LegalDeadline` is distinct from `Task`, modeling statutory/limitation/filing/appeal deadlines with `verifiedByAdvocate` (`Boolean`, default `false`) and `DeadlineReminder`s. LEXFLOW never auto-computes binding limitation dates without advocate verification.
 
@@ -82,6 +82,8 @@
 | `DeadlineReminder` | Configurable reminder offsets | `id UUID`, `organizationId UUID`, `deadlineId UUID`, `offsetHours Int`, `channel String`, `scheduledFor DateTime`, `sentAt DateTime?` | Composite FK `(organizationId, deadlineId)` | `Index(organizationId, scheduledFor, sentAt)`; **R2** |
 
 ### G. Intake, Conflicts & Notifications
+> *Status 2026-12-23:* `ConflictCheck` and `ConflictCheckResult` below are **not built**. The conflict-of-interest search that exists (`POST /api/v1/conflicts/check`) adds no table: it reads `clients`, `client_contacts` and `case_parties` and records each search in `audit_logs` as `conflict.check`. No decision is stored. See `API_BLUEPRINT.md`.
+
 | Entity | Purpose | PK / Key Fields & PG Types | Relationships & Tenant Scope | Constraints, Indexes & Release |
 | --- | --- | --- | --- | --- |
 | `IntakeRequest` | Public/internal matter inquiry | `id UUID`, `organizationId UUID`, `assignedToId UUID?`, `convertedClientId UUID?`, `convertedCaseId UUID?`, `source String`, `applicantName String`, `email String?`, `phone String?`, `matterSummary String`, `opposingPartyName String?`, `payloadJson Json?`, `status IntakeStatus`, `createdAt`, `updatedAt` | FK `organizationId`; 1:N `ConflictCheck` | `Index(organizationId, status, createdAt)`; **R2** |
@@ -92,7 +94,9 @@
 | `NotificationPreference` | Per-user channel preferences | `id UUID`, `organizationId UUID`, `userId UUID`, `eventType String`, `inAppEnabled Boolean`, `emailEnabled Boolean` | FK `organizationId`, `userId` | `Unique(organizationId, userId, eventType)`; **R2** |
 | `NotificationDelivery` | Channel delivery & retry log | `id UUID`, `organizationId UUID`, `notificationId UUID`, `channel String`, `status String`, `attempts Int @default(0)`, `lastError String?`, `deliveredAt DateTime?` | Composite FK `(organizationId, notificationId)` | `Index(organizationId, status)`; **R2** |
 
-### H. Billing & Finance
+### H. Billing & Finance (original design)
+> *Status 2026-12-23:* this table is the Stage 1 design. What was built differs: see **§2 L** (migration `20261224090000_billing`). `OrganizationBillingSettings` became `billing_settings`, `InvoiceItem` became `invoice_lines`, and `time_entries` was added. `FeeAgreement` and `Refund` are not built, and neither are invoice soft-deletion or payment idempotency keys.
+
 | Entity | Purpose | PK / Key Fields & PG Types | Relationships & Tenant Scope | Constraints, Indexes & Release |
 | --- | --- | --- | --- | --- |
 | `OrganizationBillingSettings` | Org-specific invoice & GST config | `id UUID`, `organizationId UUID`, `invoicePrefix String @default("INV")`, `nextInvoiceSeq Int @default(1)`, `currency String @default("INR")`, `gstin String?`, `isGstEnabled Boolean @default(false)`, `defaultGstRate Decimal(5,2) @default(18.00)`, `sacCode String?`, `updatedAt` | 1:1 FK `organizationId` | `Unique(organizationId)`; **R2** |
@@ -132,6 +136,29 @@ Note on plaintext: `document_chunks.text` and `ai_outputs` hold document content
 | `obligations` | Something a matter must do, with an owner and a due date: a court direction, registry objection, service of process, certified-copy request, filing or other item. Fields: kind, title, details, reference (order or diary number), `directedOn`, `dueDate` (dates), owner, status (`OPEN`, `IN_PROGRESS`, `COMPLIED`, `WAIVED`), `resolutionNote`, `evidenceDocumentId`, `resolvedAt`/`resolvedById`, creator | Composite FKs `(organizationId, caseId)` → `cases`, `(organizationId, hearingId)` → `hearings`, `(organizationId, evidenceDocumentId)` → `documents` (all RESTRICT), so a hearing or proof document can never come from another firm. CHECKs: `obligations_resolution_consistent` (resolved ⇔ `resolvedAt` and `resolvedById` set), `obligations_waiver_has_reason`, `obligations_compliance_recorded` (complied needs a note or a proof document), `obligations_due_after_order`, `obligations_title_not_blank`. Indexes `(organizationId, dueDate)`, `(organizationId, caseId)`, `(organizationId, ownerId)`; there is no status index because enum comparison is not leakproof under RLS. `ENABLE` + `FORCE ROW LEVEL SECURITY` with `tenant_isolation`. Grants: `lexflow_app` SELECT, INSERT, UPDATE (no DELETE or TRUNCATE: an obligation is closed by waiving it, never deleted); `lexflow_system` SELECT only. |
 
 Enums: `ObligationKind`, `ObligationStatus` (labels in `packages/shared/src/enums.ts`). The API also checks that the hearing and proof document belong to the same matter, that the owner can open the matter and holds `cases:write`, and it stamps `resolvedAt`/`resolvedById` itself.
+
+### L. Billing: time, expenses, GST invoices, payments (backend built 2026-12-23; migration `20261224090000_billing`, not yet committed)
+
+Roadmap items 14 (time tracking), 15 (invoicing) and 93 (disbursements). The migration is additive: it adds five enums, six tables, composite tenant FKs, CHECKs, four trigger functions, RLS and grants, plus three rows in the global `permissions` catalog (`time:write`, `billing:read`, `billing:manage`). It reads and changes no existing row. Existing firms get the new keys on their system roles only when an operator runs `backend/scripts/sync-system-roles.ts` (dry run first). Rollback SQL is in the migration header. The web UI for billing is **in progress** and is not part of this entry.
+
+| Table | Purpose | Key rules |
+|---|---|---|
+| `billing_settings` | One row per firm (PK `organizationId`): `gstRegistered`, `gstin`, `legalName`, `sacCode`, `defaultGstRate` (default 18), `defaultHourlyRate`, `invoicePrefix` (default `INV`), `paymentTermsDays` (default 15), `bankDetails`, `invoiceFooter`, numbering counters `numberingYear` (e.g. `26-27`), `nextInvoiceNumber`, `nextReceiptNumber` | CHECKs: GST rate 0–28; rate ≥ 0; terms 0–365 days; counters ≥ 1; prefix `^[A-Z0-9]{1,4}$` (so `PPPP/26-27/99999` fits GST's 16-character limit); GSTIN format; a GST-registered firm must have a GSTIN. The row is created on first write. The API locks it while it hands out an invoice or receipt number, so numbers have no gaps. |
+| `time_entries` | Time logged on a matter: `caseId`, `userId`, `workDate` (DATE), `minutes`, `description`, `billable`, optional own `hourlyRate`, `invoiceId` once billed | Composite FKs `(organizationId, caseId)` → `cases` and `(organizationId, invoiceId)` → `invoices` (RESTRICT). CHECKs: minutes 1–1440; rate ≥ 0; description not blank. Trigger `time_entries_billed_guard`. Indexes `(organizationId, caseId, workDate)`, `(organizationId, userId, workDate)`, `(organizationId, invoiceId)`. |
+| `expenses` | Costs on a matter (court fee, stamp paper, filing, certified copy, process fee, travel, photocopy, clerkage, notary, courier, other): `incurredById`, `incurredOn` (DATE), `category`, `description`, `amount`, `billable`, `invoiceId` once billed | Composite FKs as for `time_entries`. CHECKs: amount > 0; description not blank. Trigger `expenses_billed_guard`. |
+| `invoices` | GST invoice to a client, optionally for one matter: `number` (set at issue), `status`, `issueDate`/`dueDate` (DATE), `taxMode`, `clientGstin`, `placeOfSupply`, `interState`, `reverseCharge`, `subtotal`, `taxableAmount`, `cgst`, `sgst`, `igst`, `reverseChargeTax`, `total`, `amountPaid`, `notes`, `sellerSnapshot` (firm name, GSTIN, SAC, address, bank details and footer frozen at issue), creator/issuer/canceller with times, `cancelReason` | Composite FKs `(organizationId, clientId)` → `clients`, `(organizationId, caseId)` → `cases`. Unique `(organizationId, number)`. CHECKs: amounts ≥ 0; `total = subtotal + cgst + sgst + igst` (reverse-charge tax is shown, not added); `amountPaid <= total`; the tax columns match `taxMode` (`NONE` carries no tax); `interState`/`reverseCharge` follow `taxMode`; `taxableAmount <= subtotal`; number format `^[A-Za-z0-9/-]{1,16}$` (GST Rule 46(b)); a draft has no number; an issued invoice is complete and its total is above 0; status matches the amount paid; a cancellation records who, when and why; a cancelled invoice has nothing paid; `dueDate >= issueDate`; client GSTIN format. Trigger `invoices_guard`. Indexes on client, case, due date, created at. |
+| `invoice_lines` | Lines of an invoice: `position`, `kind` (`FEE`, `TIME`, `EXPENSE`), `description`, `sacCode`, `quantity`, `unitPrice`, `amount`, `taxable`, `gstRate`, `timeEntryId` / `expenseId` (the item the line bills) | Composite FKs to `invoices`, `time_entries`, `expenses`. Unique `(organizationId, invoiceId, position)`. CHECKs: quantity > 0, price and amount ≥ 0; GST rate 0–28; a `TIME` line always names a time entry and only `EXPENSE` lines name an expense; description not blank. Trigger `invoice_lines_guard`. |
+| `payments` | Money received against an invoice: `receiptNumber` (`RCPT/FY/NNNN`), `amount`, `method` (`UPI`, `BANK_TRANSFER`, `CHEQUE`, `CASH`, `CARD`, `OTHER`), `reference` (UTR, cheque or UPI ref), `receivedOn` (DATE), `note`, recorder; void fields `voidedAt`, `voidedById`, `voidReason` | Composite FK to `invoices`. Unique `(organizationId, receiptNumber)`. CHECKs: amount > 0; void fields are all set or all empty, and a void needs a reason. Trigger `payments_guard`. |
+
+**Triggers** (each reads the rows it depends on `FOR SHARE` and pins `search_path`; the API also locks the invoice `FOR UPDATE` at the start of every billing write):
+- `lexflow_invoice_guard`: an invoice is inserted only as an unnumbered, unpaid draft. A cancelled invoice never changes, and an issued one never returns to draft. Once issued, its number, dates, parties, tax treatment, amounts, notes and seller snapshot are frozen; only status, amount paid and the cancellation fields can change. `amountPaid` must equal the sum of unvoided payments. An invoice can be issued only with at least one line and a subtotal equal to the sum of its lines.
+- `lexflow_invoice_line_guard`: lines can be added, changed or removed only while the invoice is a draft. A line that bills a time entry or expense requires that item to be attached to the same invoice first, so an item is never on two invoices.
+- `lexflow_payment_guard`: a payment can be recorded only against an `ISSUED` or `PARTIALLY_PAID` invoice, and never as already void. After that, the only change allowed is a single void.
+- `lexflow_billed_item_guard` (on `time_entries` and `expenses`): an item on an issued invoice cannot be edited, deleted or moved. Items can be attached only to a draft. Cancelling the invoice releases them.
+
+**Row-level security and grants.** All six tables have `ENABLE` + `FORCE ROW LEVEL SECURITY` with the standard `tenant_isolation` policy. `lexflow_app` has SELECT, INSERT and UPDATE on `billing_settings`, `invoices` and `payments` (no DELETE: invoices are cancelled and payments voided, never deleted), and SELECT, INSERT, UPDATE and DELETE on `time_entries`, `expenses` and `invoice_lines` (deletes limited by the triggers and the API). `lexflow_system` gets nothing, because no cross-tenant job reads billing. There is no TRUNCATE anywhere.
+
+Enums: `InvoiceStatus`, `InvoiceTaxMode`, `InvoiceLineKind`, `PaymentMethod`, `ExpenseCategory` (labels in `packages/shared/src/billing.ts`). Tests: `backend/test/billing.test.ts` (including "billing database guards (below the API)") and `backend/test/billing-access.test.ts`.
 
 ## 3. Conceptual Entity-Relationship Diagram
 
@@ -176,12 +203,16 @@ erDiagram
     IntakeRequest ||--o{ ConflictCheck : "screens"
     ConflictCheck ||--o{ ConflictCheckResult : "matches"
 
-    Client ||--o{ FeeAgreement : "agreements"
+    Client ||--o{ FeeAgreement : "agreements (design, not built)"
     Client ||--o{ Invoice : "billed"
-    Invoice ||--o{ InvoiceItem : "items"
-    Invoice ||--o{ Payment : "payments"
-    Invoice ||--o{ Refund : "refunds"
+    Case ||--o{ Invoice : "matter invoices"
+    Invoice ||--o{ InvoiceLine : "lines"
+    Invoice ||--o{ Payment : "payments (void, never delete)"
+    Invoice ||--o{ Refund : "refunds (design, not built)"
+    Case ||--o{ TimeEntry : "time"
     Case ||--o{ Expense : "expenses"
+    TimeEntry ||--o{ InvoiceLine : "billed by"
+    Expense ||--o{ InvoiceLine : "billed by"
     Organization ||--o{ AuditLog : "audits"
 ```
 

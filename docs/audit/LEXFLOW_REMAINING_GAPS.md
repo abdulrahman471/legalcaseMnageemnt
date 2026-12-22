@@ -114,7 +114,7 @@ Built in this phase (see `docs/architecture/DOCUMENT_INTELLIGENCE.md`). Reviewed
 
 ## D. Future release (roadmap), not defects
 
-Billing/invoices/payments/expenses and GST (R2) · reminders/BullMQ/notification preferences (R2) · statutory deadlines (R2) · client portal (R3) · OCR and PDF reading (blocked, above); semantic/vector retrieval · legal research with verified citations (needs a licensed source) · workflow builder · MFA · platform super-admin.
+Billing/invoices/payments/expenses and GST (R2; *2026-12-23: backend built and tested, uncommitted; UI in progress; PDF invoices, refunds and fee agreements not built*) · reminders/BullMQ/notification preferences (R2) · statutory deadlines (R2) · client portal (R3) · OCR and PDF reading (blocked, above); semantic/vector retrieval · legal research with verified citations (needs a licensed source) · workflow builder · MFA · platform super-admin.
 
 ## E. Doc discrepancies still to fix
 

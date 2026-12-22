@@ -1,6 +1,7 @@
 # LEXFLOW — Master implementation matrix (227 requirements)
 
 **Date:** 2026-12-22 · **Code measured:** commit `b4024ff` on `feat/release-1-mvp` (clean tree; paused billing work stashed, not counted).
+**Update 2026-12-23:** rows 14, 105, 106, 107 and 110 were re-rated against the uncommitted working tree on top of `47684c7`. The billing backend and the conflict search are built and covered by backend tests; their web UI is in progress. They are rated *Partially implemented* until the UI exists and the work is committed. The totals below include this change.
 **Denominator:** the 227 requirements of the LEXFLOW Master Development Blueprint (1–207, plus 208–227 added in the master execution programme). Each row has exactly one status.
 
 **Status rules.**
@@ -16,9 +17,9 @@
 |---|---|
 | Implemented and verified | 14 |
 | Implemented, unverified | 9 |
-| Partially implemented | 55 |
+| Partially implemented | 60 |
 | Implemented but broken | 1 |
-| Not implemented | 128 |
+| Not implemented | 123 |
 | Blocked (external) | 14 |
 | Not currently justified | 6 |
 | **Total** | **227** |
@@ -30,7 +31,7 @@ Priority counts of the rows not yet verified: P0 3 · P1 63 · P2 79 · P3 52 ·
 | Group | Verified | Unverified | Partial | Broken | Not impl. | Blocked | Not justified |
 |---|---|---|---|---|---|---|---|
 | 1. Case & matter management | 1 | 0 | 7 | 0 | 2 | 0 | 0 |
-| 2. Client intake, CRM & identity | 0 | 0 | 2 | 0 | 8 | 0 | 0 |
+| 2. Client intake, CRM & identity | 0 | 0 | 3 | 0 | 7 | 0 | 0 |
 | 3. Courts, hearings & filing | 2 | 0 | 4 | 0 | 5 | 1 | 0 |
 | 4. Litigation & dispute management | 1 | 0 | 0 | 0 | 10 | 0 | 0 |
 | 5. Documents, evidence & records | 1 | 0 | 2 | 0 | 8 | 2 | 0 |
@@ -38,7 +39,7 @@ Priority counts of the rows not yet verified: P0 3 · P1 63 · P2 79 · P3 52 ·
 | 7. AI, agents & intelligent workflows | 3 | 4 | 4 | 0 | 5 | 0 | 0 |
 | 8. Specialist practice editions | 0 | 0 | 0 | 0 | 11 | 0 | 0 |
 | 9. Communication, portal & collaboration | 0 | 0 | 2 | 0 | 8 | 2 | 0 |
-| 10. Legal finance & accounting | 0 | 0 | 0 | 0 | 11 | 1 | 1 |
+| 10. Legal finance & accounting | 0 | 0 | 4 | 0 | 7 | 1 | 1 |
 | 11. Firm & workforce operations | 1 | 0 | 2 | 0 | 4 | 0 | 2 |
 | 12. Enterprise identity, access & security | 3 | 0 | 4 | 0 | 6 | 1 | 0 |
 | 13. Privacy, records & compliance | 0 | 0 | 2 | 0 | 7 | 1 | 0 |
@@ -73,7 +74,7 @@ Priorities: **P0** fix and secure what exists · **P1** essential legal workflow
 | 11 | Legal CRM (leads, prospects) | Not implemented | P2 | No intake/lead model |
 | 12 | Online client intake | Not implemented | P2 | — |
 | 13 | Client KYC management | Partially implemented | P1 | PAN encrypted AES-256-GCM, masked, audited reveal (`pii-encryption.test.ts`); no verification/renewal tracking |
-| 14 | Conflict-of-interest checks | Not implemented | P1 | Only duplicate-client/CNR warnings exist; no search across parties and opponents |
+| 14 | Conflict-of-interest checks | Partially implemented | P1 | `POST /conflicts/check` (`conflicts` module, uncommitted) searches clients, client contacts and case parties with normalised name matching, rates `CONFLICT`/`REVIEW`/`CLEAR`, hides matters the caller cannot open, audits `conflict.check`, always returns an advocate-review disclaimer: `conflicts.test.ts` (9). No stored decision, no intake link; UI in progress |
 | 15 | Corporate ownership mapping | Not implemented | P3 | — |
 | 16 | Engagement management | Not implemented | P1 | No engagement letter / retainer records |
 | 17 | Authority & power-of-attorney registry | Not implemented | P2 | — |
@@ -204,12 +205,12 @@ Priorities: **P0** fix and secure what exists · **P1** essential legal workflow
 
 | # | Requirement | Status | Priority | Evidence / gap |
 |---|---|---|---|---|
-| 105 | Billable time tracking | Not implemented | P1 | Design and migration drafted, paused for this audit (git stash; patch in ~/lexflow-backups/wip) |
-| 106 | Legal billing (invoices, payments, balances) | Not implemented | P1 | Same: paused work-in-progress, not in the committed code |
-| 107 | Tax-ready billing reports (GST/TDS) | Not implemented | P1 | Depends on 106; needs professional validation |
+| 105 | Billable time tracking | Partially implemented | P1 | `time` module (`/time-entries`, uncommitted), migration `20261224090000_billing`; own vs firm visibility, rates, frozen once invoiced: `billing.test.ts`, `billing-access.test.ts`. No timer; UI in progress |
+| 106 | Legal billing (invoices, payments, balances) | Partially implemented | P1 | `billing` module (uncommitted): GST invoices with draft/issue/cancel, per-financial-year numbering, payments with receipts and voids, balances, statement, summary; database triggers freeze issued invoices: `billing.test.ts` (18), `billing-access.test.ts` (5). No PDF, refunds, fee agreements or reminders; UI in progress |
+| 107 | Tax-ready billing reports (GST/TDS) | Partially implemented | P1 | `GET /invoices/export` CSV register (taxable value, CGST, SGST, IGST, reverse-charge GST, client GSTIN, place of supply), tested in `billing.test.ts`. No TDS, no GSTR formats; the tax logic still needs professional validation |
 | 108 | Client trust accounting | Not currently justified | P3 | Needs a separately approved financial design (your instruction) |
 | 109 | Retainer management | Not implemented | P1 | — |
-| 110 | Matter expense management | Not implemented | P1 | Paused work-in-progress |
+| 110 | Matter expense management | Partially implemented | P1 | `/expenses` (court fee, stamp paper, filing, certified copy, process fee, travel, clerkage…), billed as non-taxable disbursement lines: `billing.test.ts`. No receipts upload or approval; UI in progress |
 | 111 | Court deposits & security registry | Not implemented | P2 | — |
 | 112 | External counsel invoice audit | Not implemented | P3 | — |
 | 113 | Matter budget control | Not implemented | P2 | — |

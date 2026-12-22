@@ -1,3 +1,4 @@
+import { isMoney, MAX_AMOUNT_PAISE, toPaise } from '@lexflow/shared';
 import { z } from 'zod';
 import type { PageMeta } from './http/response';
 
@@ -112,3 +113,23 @@ export const pageMeta = (q: { page: number; limit: number }, total: number): Pag
   total,
   totalPages: Math.max(1, Math.ceil(total / q.limit)),
 });
+
+/** A calendar day (YYYY-MM-DD), stored as DATE: midnight UTC of that day. Rejects 2026-02-30. */
+export const isoDate = () =>
+  z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+    .refine((s) => !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s), 'Not a real date')
+    .transform((s) => new Date(`${s}T00:00:00Z`));
+
+/**
+ * Rupees as "1234.50" (or a number) → integer paise. Non-negative, at most 2 decimals, at most
+ * ₹99,99,99,999.99. Money never travels as a float inside the API.
+ */
+export const money = () =>
+  z
+    .union([z.string(), z.number()])
+    .transform((v) => (typeof v === 'number' ? String(v) : v.trim())) // 1234.567 is refused, not rounded
+    .refine((s) => isMoney(s), 'Must be an amount in rupees with at most 2 decimals')
+    .transform((s) => toPaise(s))
+    .refine((p) => p <= MAX_AMOUNT_PAISE, 'Amount is too large');

@@ -2,7 +2,7 @@
 
 **Authorization Rule**: Frontend route/UI hiding is **never** a security boundary. Every permission, organization boundary (`organizationId`), branch boundary (where configured), and object-level restriction (e.g., `CLIENT_PORTAL` or assigned-matter rules) **must be enforced server-side**.
 
-> **Release 1 implementation (verified 2026-12-22):** the enforced permission catalog (36 keys) and the grants of the 12 implemented system roles live in `packages/shared/src/permissions.ts`; they are seeded for every firm and enforced server-side. §3 lists them key by key and is authoritative where it differs from §1–§2, which also describe later releases. Not implemented in Release 1: `SUPER_ADMIN` (platform administration), `CLIENT` (a CRM record, not a login), branch scoping (`BRANCH_MANAGER` currently sees firm-wide data; branch scoping is Release 3), and every key marked *(planned)* in §2. `CLIENT_PORTAL_USER` exists with no permissions until the client portal (Release 3).
+> **Release 1 implementation (verified 2026-12-22):** the enforced permission catalog (36 keys; 39 since the billing keys `time:write`, `billing:read` and `billing:manage` were added on 2026-12-23) and the grants of the 12 implemented system roles live in `packages/shared/src/permissions.ts`; they are seeded for every firm and enforced server-side. §3 lists them key by key and is authoritative where it differs from §1–§2, which also describe later releases. Not implemented in Release 1: `SUPER_ADMIN` (platform administration), `CLIENT` (a CRM record, not a login), branch scoping (`BRANCH_MANAGER` currently sees firm-wide data; branch scoping is Release 3), and every key marked *(planned)* in §2. `CLIENT_PORTAL_USER` exists with no permissions until the client portal (Release 3).
 
 ---
 
@@ -54,7 +54,7 @@
 | `clients:read`, `clients:write` | Yes | Yes | Branch | Yes | Yes | Read | Yes | Yes | Yes | Read | — | Own *(planned)* |
 | `clients:pii_reveal` | Yes | Yes | — | Yes | — | — | — | — | — | — | — | — |
 | `intakes:manage`, `blacklist:manage` *(planned)* | Yes | Yes | Branch | Read | — | — | Yes | Yes | Yes | — | — | — |
-| `conflicts:review` *(planned)* | Yes | Yes | — | Yes | Run | — | Run | — | — | — | — | — |
+| `conflicts:review` *(planned; the built conflict search `POST /conflicts/check` needs only `clients:read`, see §6)* | Yes | Yes | — | Yes | Run | — | Run | — | — | — | — | — |
 | `cases:read_all` / `cases:write` | Yes | Yes | Branch | Yes | Assigned | Assigned | Yes | Yes | — | Metadata (read all, no write) | — | Own *(planned)* |
 | `cases:archive` | Yes | Yes | — | Yes | — | — | — | — | — | — | — | — |
 | `courts:manage`, `hearings:write` | Yes | Yes | Branch | Yes | Yes | `hearings:write` only | `hearings:write` only | Yes | — | — | — | Own Read *(planned)* |
@@ -63,7 +63,9 @@
 | `documents:approve` *(planned)* | Yes | — | — | Yes | — | — | — | — | — | — | — | — |
 | `notes:write`, `notes:publish_client` | Yes | Read | Read | Yes | Yes | Internal | Internal | — | — | — | — | — |
 | `tasks:read`, `tasks:write` | Yes | Yes | Branch | Yes | Yes | Yes | Yes | Yes | Own | Own | Own | — |
-| `billing:write`, `payments:record` *(planned)* | Yes | Read | Branch Read | Read | Expense | Expense | Expense | — | — | Yes | — | Own Read |
+| `time:write` (log time & expenses) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | — | — | — | — |
+| `billing:read` (invoices, payments, statements, firm's time) | Yes | Yes | Yes | Yes | — | — | — | — | — | Yes | — | — *(portal invoices planned, R3)* |
+| `billing:manage` (draft/issue/cancel invoices, payments, settings) | Yes | Yes | — | — | — | — | — | — | — | Yes | — | — |
 | `reports:read`, `exports:run` *(exports planned)* | Yes | Yes | Branch | Case | Own | `reports:read` | `reports:read` | Workload | — | Financial | — | — |
 | `audit:read` | Yes | Yes | — | — | — | — | — | — | — | — | — | — |
 
@@ -109,6 +111,9 @@ Generated from `packages/shared/src/permissions.ts` (2026-12-22). `cases:read` w
 | `tasks:read` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER`, `INTAKE_STAFF`, `ACCOUNTANT`, `GENERAL_STAFF` |
 | `tasks:read_all` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `CASE_MANAGER` |
 | `tasks:write` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER`, `INTAKE_STAFF`, `ACCOUNTANT`, `GENERAL_STAFF` |
+| `time:write` *(2026-12-23)* | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER` |
+| `billing:read` *(2026-12-23)* | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `ACCOUNTANT` |
+| `billing:manage` *(2026-12-23)* | `ORG_OWNER`, `ORG_ADMIN`, `ACCOUNTANT` |
 | `reports:read` | `ORG_OWNER`, `ORG_ADMIN`, `BRANCH_MANAGER`, `SENIOR_ADVOCATE`, `LAWYER`, `ASSOCIATE`, `PARALEGAL`, `CASE_MANAGER`, `ACCOUNTANT` |
 | `audit:read` | `ORG_OWNER`, `ORG_ADMIN` |
 
@@ -136,3 +141,21 @@ No new permission keys. Existing keys apply, plus one rule that is not a permiss
 | Approve or reject an AI answer | `cases:write`, write access to the matter, **and an active advocate profile** (a Paralegal or Case Manager with `cases:write` cannot) |
 
 Text is drawn only from documents the member may open, so PRIVATE files stay with their uploader and holders of `documents:read_private`. A stored answer is shown only to members who can open every document it quotes.
+
+## 6. Billing and conflict search (backend built 2026-12-23, not yet committed; UI in progress)
+
+Three keys were added (`packages/shared/src/permissions.ts`, migration `20261224090000_billing`). Existing firms receive them on their system roles only after an operator runs `backend/scripts/sync-system-roles.ts`.
+
+| Action | Needs |
+|---|---|
+| Log time or an expense | `time:write`, plus write access to the matter (archived matters take no new time) |
+| See time and expenses | Own rows: `time:write` or `billing:read`. Colleagues' rows: `billing:read`, and only on matters the member can open unless they also hold `cases:read_all` |
+| Edit or delete time or an expense | The author with `time:write`, or a holder of `billing:manage`; never once it is on an invoice. Setting a rate on an entry needs `billing:manage` |
+| See invoices, receipts, the client statement, the CSV register, billing settings | `billing:read`. Without `cases:read_all`: only invoices on matters the member is assigned to, plus client-level invoices (no matter); the statement is marked `partial: true` |
+| Firm billing summary (`GET /billing/summary`) | `billing:read`. It is a firm-wide aggregate (totals, ageing, top debtors by name), not filtered by matter access |
+| Draft, edit, issue or cancel invoices, record or void payments, change billing settings | `billing:read` + `billing:manage` |
+| Conflict-of-interest search (`POST /conflicts/check`) | `clients:read`. Matches on matters the member cannot open are shown as restricted, with no matter or client detail |
+
+`billing:read` is a finance permission, not a licence to read every matter. Every built-in role that holds it also holds `cases:read_all`, so the matter filter matters only for custom roles. Bank details are kept out of the audit trail: `billing.settings_update` records `'(set)'` in their place.
+
+Effect of the grant rule (§4): a Branch Manager does not hold `billing:manage`, so they can no longer invite or assign the Accountant role.

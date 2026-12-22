@@ -40,6 +40,10 @@ const CourtDetail = page(() => import('@/features/courts/CourtsPages'), 'CourtDe
 const Audit = page(() => import('@/features/audit/AuditPage'), 'AuditPage');
 const Settings = page(() => import('@/features/settings/SettingsPage'), 'SettingsPage');
 const Notifications = page(() => import('@/features/notifications/NotificationsPage'), 'NotificationsPage');
+const Billing = page(() => import('@/features/billing/BillingPage'), 'BillingPage');
+const InvoiceDetail = page(() => import('@/features/billing/InvoiceDetailPage'), 'InvoiceDetailPage');
+const Time = page(() => import('@/features/time/TimePage'), 'TimePage');
+const ConflictCheck = page(() => import('@/features/conflicts/ConflictCheckPage'), 'ConflictCheckPage');
 
 function Splash() {
   return (
@@ -119,9 +123,10 @@ function Forbidden() {
   );
 }
 
-function Guard({ permissions, children }: { permissions: PermissionKey[]; children: ReactNode }) {
-  const { can } = useAuth();
-  return can(...permissions) ? <>{children}</> : <Forbidden />;
+/** Opens the page when the member holds all listed permissions (or any of them, with `any`). */
+function Guard({ permissions, any, children }: { permissions: PermissionKey[]; any?: boolean; children: ReactNode }) {
+  const { can, canAny } = useAuth();
+  return (any ? canAny(...permissions) : can(...permissions)) ? <>{children}</> : <Forbidden />;
 }
 
 function NotFound() {
@@ -147,6 +152,12 @@ function RouteError() {
 }
 
 const g = (permissions: PermissionKey[], el: ReactNode) => <Guard permissions={permissions}>{el}</Guard>;
+/** Any-of gate: e.g. the timesheet opens for members who log time or who read billing. */
+const gAny = (permissions: PermissionKey[], el: ReactNode) => (
+  <Guard permissions={permissions} any>
+    {el}
+  </Guard>
+);
 
 export const router = createBrowserRouter([
   {
@@ -173,6 +184,7 @@ export const router = createBrowserRouter([
               { index: true, element: <HomeRedirect /> },
               { path: '/dashboard', element: g(['org:read'], <Dashboard />) },
               { path: '/clients', element: g(['clients:read'], <Clients />) },
+              { path: '/clients/conflict-check', element: g(['clients:read'], <ConflictCheck />) },
               { path: '/clients/:id', element: g(['clients:read'], <ClientDetail />) },
               { path: '/cases', element: g(['cases:read'], <Cases />) },
               { path: '/cases/:id', element: g(['cases:read'], <CaseDetail />) },
@@ -188,6 +200,9 @@ export const router = createBrowserRouter([
               { path: '/team/:id', element: g(['lawyers:read'], <LawyerDetail />) },
               { path: '/courts', element: g(['courts:read'], <Courts />) },
               { path: '/courts/:id', element: g(['courts:read'], <CourtDetail />) },
+              { path: '/billing', element: g(['billing:read'], <Billing />) },
+              { path: '/billing/invoices/:id', element: g(['billing:read'], <InvoiceDetail />) },
+              { path: '/time', element: gAny(['time:write', 'billing:read'], <Time />) },
               { path: '/audit', element: g(['audit:read'], <Audit />) },
               { path: '/notifications', element: <Notifications /> },
               { path: '/settings', element: <Settings /> },

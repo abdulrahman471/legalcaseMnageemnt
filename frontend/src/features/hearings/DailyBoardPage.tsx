@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/button';
 import { Checkbox, Input } from '@/components/ui/form-controls';
 import { Card } from '@/components/ui/surfaces';
 import { useCourtPickerOptions } from '@/features/courts/api';
+import { ReadinessChip } from '@/features/preparation/Readiness';
+import { useReadinessList, type HearingReadiness } from '@/features/preparation/api';
 import { useLawyerPickerOptions } from '@/features/team/api';
 import { useUrlFilters } from '@/lib/url-state';
 import { formatDateTime, formatTime, fromDateInput, istDay } from '@/lib/utils';
@@ -108,6 +110,10 @@ export function DailyBoardPage() {
     includeCancelled: values.cancelled === '1' || undefined,
   });
   const hearings = useMemo(() => q.data ?? [], [q.data]);
+  // Preparation scores cover scheduled hearings from now up to 30 days ahead: one request for the board's day.
+  const ahead = Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+  const prep = useReadinessList({ days: Math.max(1, ahead) }, ahead >= 0 && ahead <= 30);
+  const readiness = useMemo(() => new Map((prep.data?.data ?? []).map((r) => [r.hearing.id, r])), [prep.data]);
   const groups = useMemo(() => groupBoard(hearings), [hearings]);
   const advocates = useMemo(
     () => new Set(hearings.map((h) => h.assignedLawyer?.id).filter(Boolean)).size,
@@ -262,8 +268,8 @@ export function DailyBoardPage() {
                 {g.halls.map((hall) => (
                   <Card key={hall.key} className="overflow-hidden print:rounded-none print:shadow-none">
                     <h3 className="border-b bg-muted/40 px-3 py-2 text-sm font-semibold">{hall.label}</h3>
-                    <BoardTable hearings={hall.hearings} />
-                    <BoardList hearings={hall.hearings} />
+                    <BoardTable hearings={hall.hearings} readiness={readiness} />
+                    <BoardList hearings={hall.hearings} readiness={readiness} />
                   </Card>
                 ))}
               </div>
@@ -282,7 +288,9 @@ export function DailyBoardPage() {
 const purposeOf = (h: Hearing) => h.purpose || HEARING_TYPE_LABELS[h.hearingType];
 
 /** Wide screens and paper: a real table. */
-function BoardTable({ hearings }: { hearings: Hearing[] }) {
+type ReadinessMap = Map<string, HearingReadiness>;
+
+function BoardTable({ hearings, readiness }: { hearings: Hearing[]; readiness: ReadinessMap }) {
   return (
     <table className="hidden w-full text-sm md:table print:table">
       <thead className="text-left text-xs text-muted-foreground">
@@ -327,7 +335,10 @@ function BoardTable({ hearings }: { hearings: Hearing[] }) {
             </td>
             <td className="px-3 py-2">{h.judgeName ?? '—'}</td>
             <td className="px-3 py-2">
-              <HearingStatusBadge status={h.status} />
+              <span className="inline-flex flex-wrap items-center gap-1">
+                <HearingStatusBadge status={h.status} />
+                {readiness.get(h.id) ? <ReadinessChip r={readiness.get(h.id)!} className="print:hidden" /> : null}
+              </span>
             </td>
           </tr>
         ))}
@@ -337,7 +348,7 @@ function BoardTable({ hearings }: { hearings: Hearing[] }) {
 }
 
 /** Phones: one compact block per hearing, nothing wider than the screen. */
-function BoardList({ hearings }: { hearings: Hearing[] }) {
+function BoardList({ hearings, readiness }: { hearings: Hearing[]; readiness: ReadinessMap }) {
   return (
     <ul className="divide-y md:hidden print:hidden">
       {hearings.map((h) => (
@@ -351,7 +362,10 @@ function BoardList({ hearings }: { hearings: Hearing[] }) {
               <Link to={`/hearings/${h.id}`} className="line-clamp-2 min-w-0 font-medium hover:underline">
                 {h.case.title}
               </Link>
-              <HearingStatusBadge status={h.status} />
+              <span className="flex shrink-0 flex-col items-end gap-1">
+                <HearingStatusBadge status={h.status} />
+                {readiness.get(h.id) ? <ReadinessChip r={readiness.get(h.id)!} /> : null}
+              </span>
             </div>
             <div className="line-clamp-2 text-xs text-muted-foreground">
               {formatTime(h.startAt)} · {h.case.caseRef} · {purposeOf(h)}

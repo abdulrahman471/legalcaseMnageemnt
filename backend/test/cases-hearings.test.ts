@@ -1,10 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { addMember, as, createCase, createClient, globalCourtroom, ownerAsLawyer, registerFirm, type Session } from './helpers';
 
+/** `hour`:00 IST, `d` IST calendar days from today in India (not the UTC day). */
+const IST_MS = 330 * 60_000;
 const inDays = (d: number, hour = 10) => {
-  const t = new Date(Date.now() + d * 86400000);
-  t.setUTCHours(hour - 5, 30, 0, 0); // hh:00 IST ≈ (hh-5):30 UTC
-  return t.toISOString();
+  const t = new Date(Date.now() + IST_MS + d * 86400000);
+  t.setUTCHours(hour, 0, 0, 0);
+  return new Date(t.getTime() - IST_MS).toISOString();
 };
 
 describe('case lifecycle', () => {

@@ -16,6 +16,7 @@ import type {
   updateDocumentBody,
   uploadDocumentBody,
   uploadVersionBody,
+  verifyCopyBody,
 } from './documents.validation';
 
 type H<B = undefined, Q = undefined, P = undefined> = RouteHandler<B, Q, P>;
@@ -53,6 +54,9 @@ export const documentsController = {
     Id
   >,
   remove: (async ({ params }, req, res) => sendOk(res, await s.remove(actorOf(req), params.id))) satisfies H<undefined, undefined, Id>,
+
+  integrity: (async ({ params }, req, res) => sendOk(res, await s.integrity(actorOf(req), params.id))) satisfies H<undefined, undefined, Id>,
+  verifyCopy: (async (_input, req, res) => sendOk(res, await s.verifyCopy(actorOf(req), req.file))) satisfies H<typeof verifyCopyBody>,
 
   listDeleted: (async ({ query }, req, res) => {
     const r = await s.listDeleted(actorOf(req), query);

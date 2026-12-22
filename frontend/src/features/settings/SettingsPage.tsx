@@ -4,6 +4,7 @@ import { INDIAN_STATES, type PermissionKey } from '@lexflow/shared';
 import {
   Building2,
   Download,
+  IndianRupee,
   KeyRound,
   Laptop,
   Lock,
@@ -34,6 +35,7 @@ import {
 } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { AiSettingsCard } from '@/features/ai/AiSettingsCard';
+import { BillingSettingsTab } from '@/features/billing/BillingSettingsTab';
 import { Checkbox, Field, Input, Select, Textarea } from '@/components/ui/form-controls';
 import {
   Dialog,
@@ -75,12 +77,13 @@ import {
   type Role,
 } from './api';
 
-type TabKey = 'profile' | 'security' | 'organization' | 'members' | 'roles' | 'access';
+type TabKey = 'profile' | 'security' | 'organization' | 'billing' | 'members' | 'roles' | 'access';
 const TABS: { key: TabKey; label: string; icon: ReactNode; permission?: PermissionKey }[] = [
   { key: 'profile', label: 'My profile', icon: <UserRound /> },
   { key: 'security', label: 'Password & devices', icon: <KeyRound /> },
   { key: 'access', label: 'My access', icon: <ShieldCheck /> },
   { key: 'organization', label: 'Firm', icon: <Building2 />, permission: 'org:read' },
+  { key: 'billing', label: 'Billing & GST', icon: <IndianRupee />, permission: 'billing:read' },
   { key: 'members', label: 'Members', icon: <Users />, permission: 'users:read' },
   { key: 'roles', label: 'Roles & permissions', icon: <UserCog />, permission: 'roles:read' },
 ];
@@ -139,6 +142,7 @@ export function SettingsPage() {
           {current === 'security' ? <SecurityTab /> : null}
           {current === 'access' ? <AccessTab /> : null}
           {current === 'organization' ? <OrganizationTab /> : null}
+          {current === 'billing' ? <BillingSettingsTab /> : null}
           {current === 'members' ? <MembersTab /> : null}
           {current === 'roles' ? <RolesTab /> : null}
         </div>

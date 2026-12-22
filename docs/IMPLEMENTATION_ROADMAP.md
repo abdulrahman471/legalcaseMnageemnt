@@ -6,6 +6,11 @@
 > - Phase 12's "PII Reveal" and "Audit UI" already exist in Release 1 and need no further work there.
 > - Pulled forward into Release 1 from Level 3 / Phase 13: Playwright E2E specs (`frontend/e2e/`) and the CI workflow (`.github/workflows/ci.yml`) were written 2026-12-22 (CI has not yet run on GitHub), and the first backup-and-restore drill was done 2026-12-22 ([operations/BACKUP_AND_RESTORE_RUNBOOK.md](operations/BACKUP_AND_RESTORE_RUNBOOK.md)). Hosted DR remains a later item.
 
+> **2026-12-23 update (uncommitted working tree):** parts of Level 2 / Phase 9 were pulled forward as Stage 4 of the master execution programme.
+> - **Billing backend built and tested:** time entries, expenses and disbursements, GST invoices (CGST+SGST, IGST, reverse charge, no GST) numbered `PREFIX/FY/NNNN` per April–March year, payments with `RCPT/FY/NNNN` receipts and voids, client statements, a firm summary and a CSV invoice register. Migration `20261224090000_billing`; modules `time` and `billing`; permissions `time:write`, `billing:read`, `billing:manage`.
+> - **Conflict-of-interest search built and tested:** `POST /conflicts/check`, without stored decisions.
+> - **Still open:** the web UI for both is in progress. Fee agreements, retainers, refunds, PDF invoices, payment gateways, intake, and stored conflict decisions are not built.
+
 ## 1. Product Levels & Definition of Done
 
 ### LEVEL 1 — Release 1: Working Legal Management MVP *(Phases 4–8 Core)*
@@ -31,7 +36,7 @@
 - **Phase 6**: Clients (CRM + Conflict Check), Lawyers/Staff, Cases (Lifecycle + Parties).
 - **Phase 7**: Courts, Hearings (Outcomes + Conflict Detection), Deadlines & Case Timelines.
 - **Phase 8**: Private Document Vault (Versions + Approvals), Notes & Tasks (Kanban).
-- **Phase 9**: Fee Agreements, INR Invoices, Expenses, Payments & PDF Invoices.
+- **Phase 9**: Fee Agreements, INR Invoices, Expenses, Payments & PDF Invoices. *(2026-12-23: time, expenses, GST invoices and payments: backend built, UI in progress; fee agreements and PDF invoices not built.)*
 - **Phase 10**: BullMQ Notifications, Client Intake & Blacklist, Optional External Integrations & Webhooks.
 - **Phase 11**: Executive/Lawyer/Client Dashboards, Global Search, CSV/PDF Reporting & Exports.
 - **Phase 12**: Security & Audit Hardening (2FA, PII Reveal, Audit UI, Retention, Rate Limits).

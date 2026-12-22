@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import type { Prisma } from '@prisma/client';
 import { DOCUMENT_CATEGORY_LABELS } from '@lexflow/shared';
@@ -17,10 +17,25 @@ import { clientsService } from '../clients/clients.service';
 import { intelligenceRepository } from '../intelligence/intelligence.repository';
 import { notificationsService } from '../notifications/notifications.service';
 import { documentsRepository } from './documents.repository';
-import type { DeletedDocumentDto, DocumentDetailDto, DocumentDto, DocumentVersionHistoryDto, DownloadHandle } from './documents.types';
+import type {
+  CopyVerificationDto,
+  DeletedDocumentDto,
+  DocumentDetailDto,
+  DocumentDto,
+  DocumentVersionHistoryDto,
+  DownloadHandle,
+  IntegrityReportDto,
+} from './documents.types';
 import type { ListDeletedDocumentsQuery, ListDocumentsQuery, UpdateDocumentBody, UploadDocumentBody } from './documents.validation';
 
 type DocumentRow = NonNullable<Awaited<ReturnType<typeof documentsRepository.findAccessible>>>;
+
+/** SHA-256 of a stream, hex (the format stored at upload). */
+async function sha256Of(stream: Readable): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of stream) hash.update(chunk as Buffer);
+  return hash.digest('hex');
+}
 type DeletedDocumentRow = Awaited<ReturnType<typeof documentsRepository.listDeleted>>['items'][number];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -403,6 +418,70 @@ export const documentsService = {
   },
 
   /** Version history, newest first. Same visibility rules as the document itself. */
+  /**
+   * Chain of custody: re-reads every stored version and recomputes its SHA-256 against the value
+   * recorded at upload. Access is checked in a short transaction; hashing runs with none open.
+   */
+  async integrity(actor: Actor, id: string): Promise<IntegrityReportDto> {
+    const { d, versions } = await withTenant(actor.auth.organizationId, async (scope) => {
+      const doc = await loadAccessible(scope, actor.auth, id);
+      return { d: doc, versions: await documentsRepository.allVersions(scope, doc.id) };
+    });
+    const results: IntegrityReportDto['versions'] = [];
+    for (const v of versions) {
+      let status: 'INTACT' | 'ALTERED' | 'MISSING';
+      if (!(await storage.exists(v.storageKey))) status = 'MISSING';
+      else status = (await sha256Of(await storage.createReadStream(v.storageKey))) === v.sha256Checksum ? 'INTACT' : 'ALTERED';
+      results.push({
+        versionNumber: v.versionNumber,
+        filename: v.originalFilename,
+        sizeBytes: Number(v.sizeBytes),
+        uploadedAt: v.createdAt.toISOString(),
+        sha256: v.sha256Checksum,
+        status,
+      });
+    }
+    const intact = results.every((r) => r.status === 'INTACT');
+    if (!intact) logger.error({ documentId: d.id, bad: results.filter((r) => r.status !== 'INTACT').map((r) => [r.versionNumber, r.status]) }, 'Document integrity check failed');
+    await withTenant(actor.auth.organizationId, (scope) =>
+      auditService.record(scope, actor, {
+        action: 'document.integrity_check',
+        resourceType: 'Document',
+        resourceId: d.id,
+        metadata: { versions: results.length, intact, altered: results.filter((r) => r.status === 'ALTERED').length, missing: results.filter((r) => r.status === 'MISSING').length },
+      }),
+    );
+    return { documentId: d.id, title: d.title, checkedAt: new Date().toISOString(), intact, versions: results };
+  },
+
+  /** Is this file identical to a version on record? Hashes it in memory; nothing is stored. */
+  async verifyCopy(actor: Actor, file: Express.Multer.File | undefined): Promise<CopyVerificationDto> {
+    const verified = verifyUpload(file, config.maxUploadBytes);
+    return withTenant(actor.auth.organizationId, async (scope) => {
+      const rows = await documentsRepository.versionsByChecksum(scope, verified.sha256, documentAccessWhere(actor.auth));
+      await auditService.record(scope, actor, {
+        action: 'document.copy_verify',
+        resourceType: 'Document',
+        resourceId: rows[0]?.document.id ?? null,
+        metadata: { sha256: verified.sha256, matches: rows.length },
+      });
+      return {
+        sha256: verified.sha256,
+        sizeBytes: verified.sizeBytes,
+        filename: verified.originalFilename,
+        matches: rows.map((r) => ({
+          documentId: r.document.id,
+          title: r.document.title,
+          versionNumber: r.versionNumber,
+          isCurrent: r.versionNumber === r.document.currentVersion,
+          uploadedAt: r.createdAt.toISOString(),
+          uploadedBy: r.uploadedBy.fullName,
+          case: r.document.case,
+        })),
+      };
+    });
+  },
+
   listVersions: (actor: Actor, id: string) =>
     withTenant(actor.auth.organizationId, async (scope): Promise<DocumentVersionHistoryDto[]> => {
       const d = await loadAccessible(scope, actor.auth, id);

@@ -48,3 +48,6 @@ export const uploadVersionBody = z.object({}).strict();
 
 export const documentIdParams = z.object({ id: uuid() });
 export const documentVersionParams = z.object({ id: uuid(), versionId: uuid() });
+
+/** Verify-a-copy takes only the file (field "file"); no other fields. */
+export const verifyCopyBody = z.object({}).strict();

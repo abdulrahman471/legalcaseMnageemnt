@@ -58,3 +58,5 @@ Full steps are in [MIGRATION_ASSESSMENT_2026-12.md](../operations/MIGRATION_ASSE
 ## 6. Not committed
 
 A billing migration (`20261224090000_billing`) was drafted and is **paused in a git stash** for this audit. It has been applied to no database.
+
+*Update 2026-12-23:* the migration is now in the working tree, uncommitted. It adds five enums and six tables (`billing_settings`, `time_entries`, `expenses`, `invoices`, `invoice_lines`, `payments`) with CHECKs, guard triggers, FORCE RLS and grants, plus three permission-catalog rows. Details are in `DATABASE_SCHEMA.md` §2 L. The Vitest setup applies it to `lexflow_test`. It has **not** been applied to `lexflow_db`, which now has 12 pending migrations. `lexflow_preview` was not checked in this update. No `migration-reviewer` result is recorded here. Existing firms get the new permissions only after `backend/scripts/sync-system-roles.ts` runs.

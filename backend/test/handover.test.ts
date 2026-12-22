@@ -4,10 +4,12 @@ import { API, PASSWORD, addMember, app, as, createCase, createClient, ownerAsLaw
 
 /** BL-R1-07 advocate handover (synthetic firms only). */
 
+/** `hour`:00 IST, `d` IST calendar days from today in India (not the UTC day). */
+const IST_MS = 330 * 60_000;
 const inDays = (d: number, hour = 11) => {
-  const t = new Date(Date.now() + d * 86400000);
-  t.setUTCHours(hour - 5, 30, 0, 0);
-  return t.toISOString();
+  const t = new Date(Date.now() + IST_MS + d * 86400000);
+  t.setUTCHours(hour, 0, 0, 0);
+  return new Date(t.getTime() - IST_MS).toISOString();
 };
 
 interface Scenario {

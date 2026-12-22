@@ -12,7 +12,7 @@ Rule 5 of the programme: a stage is complete only when its gate is met, with evi
 | 1 Repository audit | Verified inventory | **Complete** | [MASTER_IMPLEMENTATION_MATRIX.md](MASTER_IMPLEMENTATION_MATRIX.md) (227 rows) and [audit/MASTER_AUDIT_REPORT.md](audit/MASTER_AUDIT_REPORT.md). Tests run on `b4024ff`: backend 270 passed / 6 skipped, E2E 16/16 |
 | 2 P0 blocker remediation | P0 resolved or formally blocked | **Current stage: blocked on your approval** | SEC-DEP-01 (dependency fix prepared, §3) and DB-DEV-01 (`lexflow_db` 11 migrations + PAN backfill). Both are changes you must authorise. BAK-01 waits on a hosting choice. CI-01: confirm a green Actions run |
 | 3 Security & privacy | Security verification | Not started as a stage | Many controls are already verified ([audit/SECURITY_FINDINGS.md](audit/SECURITY_FINDINGS.md)); open: MFA, shared rate-limit store, secret scanning in CI, threat model update |
-| 4 Core legal workflows | End-to-end core flows | Partial | Billing (work in progress, stashed), conflict check, deadlines, retention, import, portal, onboarding |
+| 4 Core legal workflows | End-to-end core flows | Partial (in progress) | 2026-12-23, uncommitted: **billing backend built and tested** (time, expenses, GST invoices, payments, statement, summary, CSV; `billing.test.ts` 18, `billing-access.test.ts` 5) and the **conflict-of-interest search built and tested** (`conflicts.test.ts` 9). Their web UI is in progress, with no E2E yet. Still missing: deadlines, retention, import, portal, onboarding |
 | 5 Database integrity | Migration and data verification | Partial; checked continuously | No drift; composite tenant FKs and CHECKs; `lexflow_db` behind |
 | 6 Comprehensive QA | Test evidence | Partial | No frontend unit, load, concurrency-at-scale, cross-browser or accessibility tests |
 | 7 UI/UX | Usability and accessibility | Not started | — |
@@ -27,13 +27,15 @@ Rule 5 of the programme: a stage is complete only when its gate is met, with evi
 
 ## 2. Requirement counts (denominator 227)
 
+Updated 2026-12-23: rows 14, 105, 106, 107 and 110 moved from *Not implemented* to *Partially implemented* (backend built and tested, UI in progress). See the matrix header.
+
 | Status | Count |
 |---|---|
 | Implemented and verified | 14 |
 | Implemented, unverified | 9 |
-| Partially implemented | 55 |
+| Partially implemented | 60 |
 | Implemented but broken | 1 (CI audit step) |
-| Not implemented | 128 |
+| Not implemented | 123 |
 | Blocked (external) | 14 |
 | Not currently justified | 6 |
 
@@ -82,4 +84,4 @@ Rule 6 names 13 documents. Where an equivalent already exists it stays authorita
 
 ## 5. Work held back
 
-`git stash@{0}` "WIP billing" holds the billing work (time, expenses, GST invoices, payments): a migration with triggers, schema and shared money maths. A patch copy is in `~/lexflow-backups/wip`. It resumes in Stage 4 and has not been applied to any database.
+*Superseded 2026-12-23:* the billing work resumed in Stage 4 and is now in the working tree, uncommitted. That covers migration `20261224090000_billing`, the `time` and `billing` modules, `packages/shared/src/billing.ts` and the tests. The Vitest setup applies the migration to `lexflow_test`; it has not been applied to `lexflow_db`. `git stash list` still shows `stash@{0}` "WIP billing" (the 2026-12-22 snapshot).

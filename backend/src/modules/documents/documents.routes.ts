@@ -9,6 +9,7 @@ import {
   updateDocumentBody,
   uploadDocumentBody,
   uploadVersionBody,
+  verifyCopyBody,
 } from './documents.validation';
 
 const r = createModuleRouter('/documents', 'Documents');
@@ -24,6 +25,17 @@ r.post(
   },
   c.upload,
 );
+r.post(
+  '/verify-copy',
+  {
+    summary: 'Check whether a file is identical (SHA-256) to a version on record; the file is hashed, never stored',
+    permission: 'documents:read',
+    upload: true,
+    body: verifyCopyBody,
+    successStatus: 200,
+  },
+  c.verifyCopy,
+);
 // Registered before '/:id' so "deleted" is never parsed as a document id.
 r.get(
   '/deleted',
@@ -33,6 +45,16 @@ r.get(
     query: listDeletedDocumentsQuery,
   },
   c.listDeleted,
+);
+r.get(
+  '/:id/integrity',
+  {
+    summary: 'Re-read every stored version and compare its SHA-256 with the value recorded at upload (audited)',
+    permission: 'documents:read',
+    params: documentIdParams,
+    before: [downloadRateLimit],
+  },
+  c.integrity,
 );
 r.get('/:id', { summary: 'Document metadata (+ access log for uploader / auditors)', permission: 'documents:read', params: documentIdParams }, c.get);
 r.get(

@@ -19,9 +19,9 @@ Not a blocker any more: the obligations hardening review is complete (no P0–P2
 
 | ID | Missing | Matrix rows |
 |---|---|---|
-| FIN-01 | Billing: time, expenses, GST invoices, payments, balances. Work in progress is paused in a stash | 105, 106, 107, 109, 110 |
+| FIN-01 | Billing: time, expenses, GST invoices, payments, balances. *Update 2026-12-23:* backend built and tested (uncommitted); web UI in progress; retainers (109) not built | 105, 106, 107, 109, 110 |
 | AUTH-12 | MFA | 130 |
-| CONF-01 | Conflict-of-interest check at intake | 14 |
+| CONF-01 | Conflict-of-interest check at intake. *Update 2026-12-23:* `POST /conflicts/check` search built and tested (uncommitted); no intake module or stored decision; UI in progress | 14 |
 | DEAD-01 | Limitation deadlines and court holiday calendar | 8 |
 | RET-01 | Retention and legal hold | 56, 142 |
 | IMP-01 | CSV import of existing clients and matters | 162 |

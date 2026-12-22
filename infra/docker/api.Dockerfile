@@ -49,7 +49,7 @@ RUN SRC=$(cd /repo/backend && node -p "require('path').relative('/repo/node_modu
 # vulnerable transitive packages are no longer shipped). The migrate target keeps them.
 RUN cd /repo/node_modules/.pnpm \
     && rm -rf prisma@* typescript@* @prisma+engines@* @prisma+engines-version@* @prisma+fetch-engine@* \
-              @prisma+get-platform@* @prisma+config@* @prisma+debug@* effect@* \
+              @prisma+get-platform@* @prisma+config@* @prisma+debug@* effect@* deepmerge-ts@* \
     && find /repo/node_modules /repo/backend/node_modules -xtype l -delete
 
 # ---- migrate job (has the Prisma CLI; never used to serve traffic)
