@@ -235,6 +235,7 @@ export const hearingsService = {
 
       const startAt = body.startAt;
       const endAt = new Date(startAt.getTime() + body.durationMinutes * MINUTE);
+      await hearingsRepository.lockAdvocateCalendar(scope, lawyer?.id);
       const conflicts = await detectConflicts(scope, actor.auth, startAt, endAt, {
         assignedLawyerId: lawyer?.id,
         courtroomId: body.courtroomId,
@@ -299,6 +300,7 @@ export const hearingsService = {
       const startAt = body.startAt ?? before.startAt;
       const minutes = body.durationMinutes ?? Math.round((before.endAt.getTime() - before.startAt.getTime()) / MINUTE);
       const endAt = new Date(startAt.getTime() + minutes * MINUTE);
+      await hearingsRepository.lockAdvocateCalendar(scope, lawyer?.id);
       const conflicts = await detectConflicts(scope, actor.auth, startAt, endAt, { assignedLawyerId: lawyer?.id, courtroomId, excludeId: id });
       enforceConflicts(conflicts, body.allowConflicts, body.conflictOverrideReason);
       const overridden = conflicts.some((c) => c.blocking);
@@ -393,6 +395,7 @@ export const hearingsService = {
           (await lawyersService.isActiveLawyer(scope, carried.id)) &&
           (await casesService.memberCanReadCase(scope, carried.userId, hearing.caseId));
         const followUpLawyerId = keepAdvocate ? carried.id : null;
+        await hearingsRepository.lockAdvocateCalendar(scope, followUpLawyerId);
         warnings = await detectConflicts(scope, actor.auth, body.nextHearingAt, end, {
           assignedLawyerId: followUpLawyerId,
           courtroomId: hearing.courtroomId,

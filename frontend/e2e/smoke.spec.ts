@@ -23,6 +23,8 @@ const ROUTES: [string, RegExp][] = [
 ];
 
 test('every Release 1 page renders without errors (firm owner)', async ({ page, problems }) => {
+  // 24 page loads in one test: allow 3 minutes so the phone/tablet projects (PW_DEVICES=1) fit too.
+  test.setTimeout(180_000);
   await signIn(page, USERS.owner);
   for (const [path, heading] of ROUTES) {
     await page.goto(path);
@@ -32,7 +34,8 @@ test('every Release 1 page renders without errors (firm owner)', async ({ page, 
   for (const list of ['/hearings?view=all', '/documents', '/team', '/courts', '/clients', '/cases']) {
     await page.goto(list);
     const prefix = list.split('?')[0]!.replace('/team', '/team');
-    const link = page.locator(`a[href^="${prefix}/"]`).first();
+    // Skip toolbar links such as /hearings/board, so a real record row is opened.
+    const link = page.locator(`a[href^="${prefix}/"]:not([href^="${prefix}/board"]):not([href^="${prefix}/new"])`).first();
     await expect(link, `${list} has at least one row`).toBeVisible();
     await link.click();
     await expect(page.locator('h1').first()).not.toBeEmpty();

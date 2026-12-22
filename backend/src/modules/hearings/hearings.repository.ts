@@ -12,6 +12,14 @@ export const hearingInclude = {
 } satisfies Prisma.HearingInclude;
 
 export const hearingsRepository = {
+  /**
+   * Serialises scheduling for one advocate until the transaction ends, so two requests cannot both
+   * pass the overlap check and book the same slot (QA round 6: concurrency.test.ts).
+   */
+  lockAdvocateCalendar: async (scope: TenantScope, lawyerProfileId: string | null | undefined): Promise<void> => {
+    if (!lawyerProfileId) return;
+    await scope.db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'lexflow:hearing-advocate:' + lawyerProfileId}, 0))`;
+  },
   async list(scope: TenantScope, where: Prisma.HearingWhereInput, q: ListHearingsQuery) {
     const fullWhere = { ...where, organizationId: scope.organizationId, deletedAt: null };
     const [items, total] = await Promise.all([
